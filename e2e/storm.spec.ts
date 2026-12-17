@@ -7,7 +7,7 @@ async function openAdmin(browser: Browser) {
   await page.goto('/admin');
   await page.fill('#secret', E2E_SECRET);
   await page.click('#unlock button');
-  await expect(page.locator('#create')).toBeVisible();
+  await expect(page.locator('#new-storm')).toBeVisible();
   return page;
 }
 
@@ -46,13 +46,18 @@ const standingNames = (page: Page, list: string) => page.locator(`${list} li .na
 
 test('admin creates a storm, players join, play live, and resume after reload', async ({ browser }) => {
   const admin = await openAdmin(browser);
+  await admin.click('#new-storm');
   await admin.fill('#create input[name=name]', 'E2E storm');
-  await admin.fill('#create input[name=count]', '20');
-  await admin.fill('#create input[name=clock]', '1:00');
-  await admin.click('#create button[type=submit]');
-  await expect(admin.locator('#detail')).toBeVisible();
-  await expect(admin.locator('#detail-status')).toHaveText('Waiting for you to start');
-  const url = (await admin.locator('#open').getAttribute('href'))!;
+  await admin.locator('#create label', { hasText: '1 min' }).click();
+  await admin.click('#create summary');
+  await admin.fill('#create input[name=minRating]', '800');
+  await admin.fill('#create input[name=maxRating]', '2000');
+  await admin.click('#create-submit', { clickCount: 2 });
+  await expect(admin.locator('#detail-view')).toBeVisible();
+  const list = await admin.request.get('/admin/storms', { headers: { authorization: `Bearer ${E2E_SECRET}` } });
+  expect(await list.json(), 'double-click creates one storm').toHaveLength(1);
+  await expect(admin.locator('#detail-pill')).toHaveText('Not started');
+  const url = await admin.locator('#share-url').inputValue();
   const code = url.split('/s/')[1];
 
   const alice = await joinAs(browser, url, 'Alice');
@@ -68,7 +73,7 @@ test('admin creates a storm, players join, play live, and resume after reload', 
   await carol.click('#join-form button');
   await expect(carol.locator('#join-error')).toContainText('already playing');
 
-  await admin.fill('#countdown', '0');
+  await admin.selectOption('#countdown', '0');
   await admin.click('#start');
   for (const player of [alice, bob]) {
     await expect(player.locator('#lobby')).toBeHidden();
@@ -76,6 +81,8 @@ test('admin creates a storm, players join, play live, and resume after reload', 
   }
 
   const puzzles: PuzzleData[] = await (await alice.request.get(`/api/storms/${code}/puzzles`)).json();
+  expect(puzzles[0].rating).toBeGreaterThanOrEqual(800 - 25);
+  expect(puzzles.at(-1)!.rating).toBeLessThanOrEqual(2000 + 25);
   await expect(alice.locator('#rating')).toHaveText(String(puzzles[0].rating));
   await solve(alice, puzzles[0]);
   await expect(alice.locator('#solved')).toHaveText('1');

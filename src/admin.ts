@@ -1,4 +1,3 @@
-import './style.css';
 import './admin.css';
 
 type Phase = 'waiting' | 'countdown' | 'live' | 'over';
@@ -31,33 +30,43 @@ const BOARD_POLL_MS = 2000;
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const ui = {
-  barActions: $('bar-actions'),
+  unlockView: $('unlock-view'),
   unlock: $<HTMLFormElement>('unlock'),
   secret: $<HTMLInputElement>('secret'),
   app: $('app'),
-  create: $<HTMLFormElement>('create'),
+  listView: $('list-view'),
   storms: $('storms'),
+  stormsLoading: $('storms-loading'),
   noStorms: $('no-storms'),
-  detail: $('detail'),
+  detailView: $('detail-view'),
   detailName: $('detail-name'),
-  detailStatus: $('detail-status'),
-  open: $<HTMLAnchorElement>('open'),
+  detailPill: $('detail-pill'),
+  detailMeta: $('detail-meta'),
   startGroup: $('start-group'),
-  countdown: $<HTMLInputElement>('countdown'),
+  countdown: $<HTMLSelectElement>('countdown'),
+  start: $<HTMLButtonElement>('start'),
+  shareUrl: $<HTMLInputElement>('share-url'),
+  open: $<HTMLAnchorElement>('open'),
   players: $('players'),
+  playerCount: $('player-count'),
   noPlayers: $('no-players'),
+  dialog: $<HTMLDialogElement>('create-dialog'),
+  create: $<HTMLFormElement>('create'),
+  createSubmit: $<HTMLButtonElement>('create-submit'),
   toast: $('toast'),
 };
 
 let secret = sessionStorage.getItem(STORAGE_KEY);
-let storms: Storm[] = [];
+let storms: Storm[] | null = null;
 let selected: string | null = new URLSearchParams(location.search).get('storm');
 let offset = 0;
 let listTimer: ReturnType<typeof setTimeout> | undefined;
 let boardTimer: ReturnType<typeof setTimeout> | undefined;
 
 const serverNow = () => Date.now() + offset;
-const current = () => storms.find((s) => s.code === selected);
+const current = () => storms?.find((s) => s.code === selected);
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 function toast(message: string, isError = false) {
@@ -68,7 +77,11 @@ function toast(message: string, isError = false) {
   toastTimer = setTimeout(() => (ui.toast.hidden = true), isError ? 5000 : 2200);
 }
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...children: (Node | string)[]) {
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  props: Partial<HTMLElementTagNameMap[K]> = {},
+  ...children: (Node | string)[]
+) {
   const node = Object.assign(document.createElement(tag), props);
   node.append(...children);
   return node;
@@ -87,12 +100,19 @@ async function api<T>(method: string, path: string, body?: unknown): Promise<T> 
   return data as T;
 }
 
-async function run(action: () => Promise<unknown>, done?: string) {
+/** Disables the button with a spinner until the action settles, so it can't fire twice. */
+async function busy(button: HTMLButtonElement, label: string, action: () => Promise<unknown>) {
+  if (button.disabled) return;
+  const original = button.textContent;
+  button.disabled = true;
+  button.replaceChildren(el('span', { className: 'spinner' }), label);
   try {
     await action();
-    if (done) toast(done);
   } catch (e) {
-    toast(e instanceof Error ? e.message : String(e), true);
+    toast(errorText(e), true);
+  } finally {
+    button.disabled = false;
+    button.textContent = original;
   }
 }
 
@@ -102,8 +122,7 @@ function lock() {
   clearTimeout(listTimer);
   clearTimeout(boardTimer);
   ui.app.hidden = true;
-  ui.barActions.hidden = true;
-  ui.unlock.hidden = false;
+  ui.unlockView.hidden = false;
   ui.secret.value = '';
   ui.secret.focus();
 }
@@ -115,54 +134,94 @@ function clockText(ms: number) {
   return `${h ? `${h}:${String(m).padStart(2, '0')}` : m}:${String(s % 60).padStart(2, '0')}`;
 }
 
-function statusText(s: Storm) {
+const durationText = (sec: number) => (sec % 60 ? clockText(sec * 1000) : `${sec / 60} min`);
+
+function livePhase(s: Storm): Phase {
   const t = serverNow();
-  if (s.startsAt === null) return 'Waiting for you to start';
-  if (t < s.startsAt) {
-    const at = new Date(s.startsAt).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
-    return `Starts in ${clockText(s.startsAt - t)} (${at})`;
-  }
-  const end = s.startsAt + (s.joinWindowSec + s.durationSec) * 1000;
-  if (t < end) {
-    const joinLeft = s.startsAt + s.joinWindowSec * 1000 - t;
-    return joinLeft > 0 ? `Live · joining closes in ${clockText(joinLeft)}` : `Live · ends in ${clockText(end - t)}`;
-  }
-  return `Over · ${new Date(s.startsAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`;
+  if (s.startsAt === null) return 'waiting';
+  if (t < s.startsAt) return 'countdown';
+  return s.phase === 'over' ? 'over' : 'live';
 }
 
-function parseClock(text: string) {
-  const [m, s = '0'] = text.trim().split(':');
-  return Number(m) * 60 + Number(s);
+function pillText(s: Storm) {
+  switch (livePhase(s)) {
+    case 'waiting':
+      return 'Not started';
+    case 'countdown':
+      return `Starts in ${clockText(s.startsAt! - serverNow())}`;
+    case 'live':
+      return 'Live';
+    case 'over':
+      return 'Finished';
+  }
+}
+
+function detailText(s: Storm) {
+  const t = serverNow();
+  const clock = `${durationText(s.durationSec)} clock`;
+  if (s.startsAt === null) return `${clock} · starts when you press Start`;
+  if (t < s.startsAt)
+    return `${clock} · ${new Date(s.startsAt).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}`;
+  const joinLeft = s.startsAt + s.joinWindowSec * 1000 - t;
+  if (joinLeft > 0) return `${clock} · late joins close in ${clockText(joinLeft)}`;
+  const end = s.startsAt + (s.joinWindowSec + s.durationSec) * 1000;
+  if (t < end) return `${clock} · last runs end in ${clockText(end - t)}`;
+  return `${clock} · ${new Date(s.startsAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`;
 }
 
 const canStart = (s: Storm) => s.startsAt === null || serverNow() < s.startsAt;
 
+function pill(node: HTMLElement, s: Storm) {
+  node.className = `pill phase-${livePhase(s)}`;
+  node.textContent = pillText(s);
+}
+
 function renderList() {
-  ui.noStorms.hidden = storms.length > 0;
+  ui.stormsLoading.hidden = storms !== null;
+  ui.noStorms.hidden = storms === null || storms.length > 0;
   ui.storms.replaceChildren(
-    ...storms.map((s) => {
-      const tr = el(
-        'tr',
-        { className: s.code === selected ? 'selected' : '' },
-        el('td', {}, el('strong', { textContent: s.name }), el('span', { className: 'code', textContent: ` /s/${s.code} · ${clockText(s.durationSec * 1000)}` })),
-        el('td', { className: `phase-${s.phase}`, textContent: statusText(s) }),
-        el('td', { className: 'num', textContent: String(s.players) }),
-        el('td', { className: 'num' }, el('button', { type: 'button', textContent: 'Manage' })),
+    ...(storms ?? []).map((s) => {
+      const status = el('span');
+      pill(status, s);
+      const row = el(
+        'a',
+        { className: `storm-row${s.phase === 'over' ? ' over' : ''}`, href: `?storm=${s.code}` },
+        el(
+          'div',
+          { className: 'storm-main' },
+          el('strong', { textContent: s.name }),
+          el('span', { className: 'muted', textContent: `${durationText(s.durationSec)} clock` }),
+        ),
+        status,
+        el('span', { className: 'storm-players muted', textContent: plural(s.players, 'player') }),
+        el('span', { className: 'chev', textContent: '›' }),
       );
-      tr.addEventListener('click', () => select(s.code));
-      return tr;
+      row.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        select(s.code);
+      });
+      return row;
     }),
   );
 }
 
 function renderDetail() {
   const s = current();
-  ui.detail.hidden = !s;
   if (!s) return;
   ui.detailName.textContent = s.name;
-  ui.detailStatus.textContent = statusText(s);
+  pill(ui.detailPill, s);
+  ui.detailMeta.textContent = detailText(s);
+  if (ui.shareUrl.value !== s.url) ui.shareUrl.value = s.url;
   ui.open.href = s.url;
   ui.startGroup.hidden = !canStart(s);
+}
+
+function renderView() {
+  const s = current();
+  ui.listView.hidden = !!s;
+  ui.detailView.hidden = !s;
+  if (s) renderDetail();
+  else renderList();
 }
 
 async function loadList() {
@@ -171,10 +230,9 @@ async function loadList() {
     storms = await api<Storm[]>('GET', '/admin/storms');
     if (storms.length) offset = storms[0].now - Date.now();
     if (selected && !current()) select(null);
-    renderList();
-    renderDetail();
+    renderView();
   } catch (e) {
-    if (secret) toast(e instanceof Error ? e.message : String(e), true);
+    if (secret) toast(errorText(e), true);
   }
   if (secret) listTimer = setTimeout(loadList, LIST_POLL_MS);
 }
@@ -194,39 +252,46 @@ async function loadBoard() {
   if (code === selected) boardTimer = setTimeout(loadBoard, BOARD_POLL_MS);
 }
 
+const STATE_LABEL = { joined: 'Waiting', playing: 'Playing', done: 'Done' };
+
 function renderPlayers(code: string, players: Standing[]) {
   ui.noPlayers.hidden = players.length > 0;
+  ui.players.closest('table')!.hidden = !players.length;
+  ui.playerCount.textContent = players.length ? plural(players.length, 'player') : '';
   ui.players.replaceChildren(
     ...players.map((p, i) => {
-      const rename = el('button', { type: 'button', textContent: 'Rename' });
+      const rename = el('button', { type: 'button', className: 'btn ghost small', textContent: 'Rename' });
       rename.addEventListener('click', () => {
-        const name = prompt(`Rename ${p.name} to`, p.name);
+        const name = prompt(`Rename ${p.name} to`, p.name)?.trim();
         if (name && name !== p.name)
-          run(async () => {
+          busy(rename, '', async () => {
             await api('PUT', `/admin/storms/${code}/players/${p.id}`, { name });
+            toast('Renamed');
             refreshBoard();
-          }, 'Renamed');
+          });
       });
-      const remove = el('button', { type: 'button', className: 'danger', textContent: 'Remove' });
+      const remove = el('button', { type: 'button', className: 'btn ghost small danger-text', textContent: 'Remove' });
       remove.addEventListener('click', () => {
         if (confirm(`Remove ${p.name} and their score from this storm?`))
-          run(async () => {
+          busy(remove, '', async () => {
             await api('DELETE', `/admin/storms/${code}/players/${p.id}`);
+            toast('Removed');
             refreshBoard();
             loadList();
-          }, 'Removed');
+          });
       });
       const started = p.state !== 'joined';
+      const score = (n: number) => (started ? String(n) : '–');
       return el(
         'tr',
         {},
-        el('td', { className: 'num', textContent: String(i + 1) }),
-        el('td', { textContent: p.name }),
-        el('td', { className: 'num strong', textContent: started ? String(p.solved) : '–' }),
-        el('td', { className: 'num', textContent: started ? String(p.mistakes) : '–' }),
-        el('td', { className: 'num', textContent: started ? String(p.skipped) : '–' }),
+        el('td', { className: 'num muted', textContent: String(i + 1) }),
+        el('td', { className: 'player', textContent: p.name }),
+        el('td', { className: 'num strong', textContent: score(p.solved) }),
+        el('td', { className: 'num', textContent: score(p.mistakes) }),
+        el('td', { className: 'num', textContent: score(p.skipped) }),
         el('td', { className: 'num', textContent: p.bestRating ? String(p.bestRating) : '–' }),
-        el('td', { className: `state-${p.state}`, textContent: { joined: 'Joined', playing: 'Playing', done: 'Done' }[p.state] }),
+        el('td', {}, el('span', { className: `state state-${p.state}`, textContent: STATE_LABEL[p.state] })),
         el('td', { className: 'num row-actions' }, rename, remove),
       );
     }),
@@ -246,102 +311,152 @@ function select(code: string | null) {
   history.replaceState(null, '', url);
   ui.players.replaceChildren();
   ui.noPlayers.hidden = true;
-  renderList();
-  renderDetail();
+  ui.playerCount.textContent = '';
+  renderView();
   refreshBoard();
-  if (code) ui.detail.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  scrollTo({ top: 0 });
 }
 
 function unlocked() {
-  ui.unlock.hidden = true;
+  ui.unlockView.hidden = true;
   ui.app.hidden = false;
-  ui.barActions.hidden = false;
+  renderView();
   loadList();
-  if (selected) refreshBoard();
+  refreshBoard();
 }
 
-ui.unlock.addEventListener('submit', async (ev) => {
+ui.unlock.addEventListener('submit', (ev) => {
   ev.preventDefault();
-  secret = ui.secret.value;
-  try {
+  busy(ui.unlock.querySelector('button')!, 'Unlocking…', async () => {
+    secret = ui.secret.value;
     await api('GET', '/admin/storms');
     sessionStorage.setItem(STORAGE_KEY, secret);
     unlocked();
-  } catch (e) {
-    toast(e instanceof Error ? e.message : String(e), true);
-  }
+  });
 });
 
 $('lock').addEventListener('click', lock);
+$('back').addEventListener('click', () => select(null));
 
-$('migrate').addEventListener('click', () =>
-  run(async () => {
+const migrate = $<HTMLButtonElement>('migrate');
+migrate.addEventListener('click', () =>
+  busy(migrate, 'Running…', async () => {
     const { applied } = await api<{ applied: string[] }>('POST', '/admin/migrations:run');
-    toast(applied.length ? `Applied ${applied.join(', ')}` : 'Already up to date');
+    toast(applied.length ? `Applied ${applied.join(', ')}` : 'Database is up to date');
   }),
 );
 
-const form = ui.create;
-const startsAtInput = form.elements.namedItem('startsAt') as HTMLInputElement;
-form.addEventListener('change', () => {
-  startsAtInput.disabled = (form.elements.namedItem('mode') as RadioNodeList).value !== 'scheduled';
-  startsAtInput.required = !startsAtInput.disabled;
+const field = (name: string) => ui.create.elements.namedItem(name) as HTMLInputElement;
+const radio = (name: string) => (ui.create.elements.namedItem(name) as RadioNodeList).value;
+
+function syncCreateForm() {
+  const custom = field('customClock');
+  custom.hidden = radio('clock') !== 'custom';
+  custom.required = !custom.hidden;
+  const startsAt = field('startsAt');
+  startsAt.hidden = radio('mode') !== 'scheduled';
+  startsAt.required = !startsAt.hidden;
+}
+
+function openCreate() {
+  ui.create.reset();
+  syncCreateForm();
+  ui.dialog.showModal();
+  field('name').focus();
+}
+
+$('new-storm').addEventListener('click', openCreate);
+$('new-storm-empty').addEventListener('click', openCreate);
+$('cancel-create').addEventListener('click', () => {
+  if (!ui.createSubmit.disabled) ui.dialog.close();
+});
+ui.create.addEventListener('change', syncCreateForm);
+ui.dialog.addEventListener('cancel', (ev) => {
+  if (ui.createSubmit.disabled) ev.preventDefault();
 });
 
-form.addEventListener('submit', (ev) => {
+function clockSeconds(): number {
+  const choice = radio('clock');
+  if (choice !== 'custom') return Number(choice);
+  const [m, s = '0'] = field('customClock').value.trim().split(':');
+  return Number(m) * 60 + Number(s);
+}
+
+ui.create.addEventListener('submit', (ev) => {
   ev.preventDefault();
-  const data = new FormData(form);
-  const num = (k: string) => Number(data.get(k));
+  const minRating = Number(field('minRating').value);
+  const maxRating = Number(field('maxRating').value);
+  if (minRating >= maxRating) {
+    toast('The lowest rating must be below the highest', true);
+    return;
+  }
   const body: Record<string, unknown> = {
-    count: num('count'),
-    minRating: num('minRating'),
-    maxRating: num('maxRating'),
-    durationSec: parseClock(String(data.get('clock'))),
-    joinWindowSec: num('joinWindowSec'),
+    durationSec: clockSeconds(),
+    joinWindowSec: Number(field('joinWindowSec').value),
+    minRating,
+    maxRating,
   };
-  const name = String(data.get('name') ?? '').trim();
+  const name = field('name').value.trim();
   if (name) body.name = name;
-  if (data.get('mode') === 'scheduled') body.startsAt = new Date(String(data.get('startsAt'))).toISOString();
-  run(async () => {
+  if (radio('mode') === 'scheduled') body.startsAt = new Date(field('startsAt').value).toISOString();
+
+  busy(ui.createSubmit, 'Creating…', async () => {
     const storm = await api<Storm>('POST', '/admin/storms', body);
+    ui.dialog.close();
     await loadList();
     select(storm.code);
-    const copied = await navigator.clipboard?.writeText(storm.url).then(() => true, () => false);
+    const copied = await navigator.clipboard?.writeText(storm.url).then(
+      () => true,
+      () => false,
+    );
     toast(copied ? 'Storm created, link copied' : 'Storm created');
   });
 });
 
 $('copy').addEventListener('click', () => {
   const s = current();
-  if (s) run(() => navigator.clipboard.writeText(s.url), 'Link copied');
+  if (!s) return;
+  navigator.clipboard.writeText(s.url).then(
+    () => toast('Link copied'),
+    () => {
+      ui.shareUrl.select();
+      toast('Press ⌘C to copy', true);
+    },
+  );
 });
 
-$('start').addEventListener('click', () => {
+ui.shareUrl.addEventListener('focus', () => ui.shareUrl.select());
+
+ui.start.addEventListener('click', () => {
   const s = current();
   if (!s) return;
-  run(async () => {
-    await api('POST', `/admin/storms/${s.code}:start`, { countdownSec: Number(ui.countdown.value) || 0 });
+  busy(ui.start, 'Starting…', async () => {
+    await api('POST', `/admin/storms/${s.code}:start`, { countdownSec: Number(ui.countdown.value) });
     await loadList();
-  }, 'Started');
+    toast('Storm started');
+  });
 });
 
-$('delete').addEventListener('click', () => {
+const deleteButton = $<HTMLButtonElement>('delete');
+deleteButton.addEventListener('click', () => {
   const s = current();
   if (!s || !confirm(`Delete “${s.name}” and all its scores? This cannot be undone.`)) return;
-  run(async () => {
+  busy(deleteButton, 'Deleting…', async () => {
     await api('DELETE', `/admin/storms/${s.code}`);
     select(null);
     await loadList();
-  }, 'Deleted');
+    toast('Deleted');
+  });
 });
 
 setInterval(() => {
-  if (!storms.length) return;
-  for (const [i, s] of storms.entries()) {
-    const cell = ui.storms.children[i]?.children[1];
-    if (cell) cell.textContent = statusText(s);
-  }
-  renderDetail();
+  if (!storms) return;
+  if (current()) renderDetail();
+  else
+    for (const [i, s] of storms.entries()) {
+      const status = ui.storms.children[i]?.children[1] as HTMLElement | undefined;
+      if (status) pill(status, s);
+    }
 }, 1000);
 
 if (secret) unlocked();
