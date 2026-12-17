@@ -540,7 +540,7 @@ test('admin posts a storm to Slack with a Join button', async () => {
   const fields = msg.blocks[2].fields.map((f: { text: string }) => f.text).join('\n');
   assert.match(fields, /When the host kicks it off/);
   assert.match(fields, /5 min/);
-  assert.match(fields, /Puzzles\*\n20$/m);
+  assert.doesNotMatch(fields, /Puzzles/);
   assert.match(msg.blocks[4].elements[0].text, /Joining closes 30s after the start/);
   const button = msg.blocks[3].elements[0];
   assert.deepEqual([button.action_id, button.value], ['join_storm', storm.code]);

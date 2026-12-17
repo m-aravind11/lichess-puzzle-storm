@@ -131,7 +131,7 @@ const slackTime = (ms: number, format: string, fallback: string) =>
   `<!date^${Math.floor(ms / 1000)}^${format}|${fallback}>`;
 
 /** Slack message whose Join button the Slack bot answers with a personal invite. */
-function announcement(s: Storm, puzzles: PuzzleData[], channel: string) {
+function announcement(s: Storm, channel: string) {
   const clock = s.durationSec % 60 ? `${Math.floor(s.durationSec / 60)}:${String(s.durationSec % 60).padStart(2, '0')}` : `${s.durationSec / 60} min`;
   const window = s.joinWindowSec % 60 ? `${s.joinWindowSec}s` : `${s.joinWindowSec / 60} min`;
   const starts = s.startsAt === null ? 'When the host kicks it off' : slackTime(s.startsAt, '{date_short_pretty}, {time}', 'soon');
@@ -155,7 +155,6 @@ function announcement(s: Storm, puzzles: PuzzleData[], channel: string) {
         fields: [
           { type: 'mrkdwn', text: `*:alarm_clock: Starts*\n${starts}` },
           { type: 'mrkdwn', text: `*:stopwatch: Clock*\n${clock}` },
-          { type: 'mrkdwn', text: `*:jigsaw: Puzzles*\n${puzzles.length}` },
           { type: 'mrkdwn', text: `*:chart_with_upwards_trend: Ranking*\nMost solved, then fewest mistakes` },
         ],
       },
@@ -383,7 +382,7 @@ export function createApp({ db, adminSecret, inviteSecret, slack, fetch: fetchIm
     const res = await fetchImpl('https://slack.com/api/chat.postMessage', {
       method: 'POST',
       headers: { authorization: `Bearer ${slack.token}`, 'content-type': 'application/json; charset=utf-8' },
-      body: JSON.stringify(announcement(storm, await getPuzzles(code), slack.channel)),
+      body: JSON.stringify(announcement(storm, slack.channel)),
     });
     const data = await res.json().catch(() => null);
     if (!data?.ok) {
