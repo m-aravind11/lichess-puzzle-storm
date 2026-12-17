@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Puzzle Storm admin</title>
+  </head>
+  <body class="admin">
+    <header class="admin-bar">
+      <h1>Puzzle Storm admin</h1>
+      <div id="bar-actions" hidden>
+        <button id="migrate" type="button">Run migrations</button>
+        <button id="lock" type="button">Lock</button>
+      </div>
+    </header>
+
+    <form id="unlock" class="admin-card unlock" hidden>
+      <label for="secret">Admin secret</label>
+      <input id="secret" type="password" autocomplete="current-password" required />
+      <button type="submit" class="primary">Unlock</button>
+    </form>
+
+    <main id="app" hidden>
+      <section class="admin-card">
+        <h2>New storm</h2>
+        <form id="create" class="create">
+          <label>Name <input name="name" placeholder="Puzzle Storm" maxlength="60" /></label>
+          <fieldset>
+            <legend>Start</legend>
+            <label class="inline"><input type="radio" name="mode" value="manual" checked /> When I press Start</label>
+            <label class="inline"><input type="radio" name="mode" value="scheduled" /> At</label>
+            <input name="startsAt" type="datetime-local" disabled />
+          </fieldset>
+          <label>Puzzles <input name="count" type="number" min="1" max="500" value="150" /></label>
+          <label>Min rating <input name="minRating" type="number" min="400" max="3200" step="50" value="700" /></label>
+          <label>Max rating <input name="maxRating" type="number" min="400" max="3200" step="50" value="2400" /></label>
+          <label>Minutes <input name="minutes" type="number" min="1" max="60" value="5" /></label>
+          <label>Join window (s) <input name="joinWindowSec" type="number" min="0" max="3600" value="60" /></label>
+          <button type="submit" class="primary">Create storm</button>
+        </form>
+      </section>
+
+      <section class="admin-card">
+        <h2>Storms</h2>
+        <table class="grid">
+          <thead>
+            <tr><th>Storm</th><th>Status</th><th class="num">Players</th><th></th></tr>
+          </thead>
+          <tbody id="storms"></tbody>
+        </table>
+        <p id="no-storms" class="muted" hidden>No storms yet.</p>
+      </section>
+
+      <section id="detail" class="admin-card" hidden>
+        <div class="detail-head">
+          <div>
+            <h2 id="detail-name"></h2>
+            <p id="detail-status" class="muted"></p>
+          </div>
+          <div class="detail-actions">
+            <button id="copy" type="button">Copy link</button>
+            <a id="open" class="button" target="_blank" rel="noopener">Open</a>
+            <span id="start-group">
+              <input id="countdown" type="number" min="0" max="600" value="10" aria-label="Countdown seconds" />
+              <button id="start" type="button" class="primary">Start</button>
+            </span>
+            <button id="delete" type="button" class="danger">Delete</button>
+          </div>
+        </div>
+        <table class="grid">
+          <thead>
+            <tr>
+              <th class="num">#</th><th>Player</th><th class="num">Solved</th><th class="num">Mistakes</th>
+              <th class="num">Skipped</th><th class="num">Best</th><th>State</th><th></th>
+            </tr>
+          </thead>
+          <tbody id="players"></tbody>
+        </table>
+        <p id="no-players" class="muted" hidden>Nobody has joined yet.</p>
+      </section>
+    </main>
+
+    <div id="toast" class="toast" role="status" hidden></div>
+
+    <script type="module" src="/src/admin.ts"></script>
+  </body>
+</html>

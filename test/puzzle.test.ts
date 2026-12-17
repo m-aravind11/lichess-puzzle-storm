@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { parseUci } from 'chessops/util';
 import { Puzzle, type PuzzleData } from '../src/puzzle.ts';
 
-const set = JSON.parse(readFileSync(new URL('../public/sets/default.json', import.meta.url), 'utf8'));
+const set = JSON.parse(readFileSync(new URL('./fixtures/puzzles.json', import.meta.url), 'utf8'));
 
 function solve(data: PuzzleData) {
   const p = new Puzzle(data);

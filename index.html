@@ -4,42 +4,21 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Puzzle Storm</title>
+    <link rel="stylesheet" href="/src/home.css" />
   </head>
   <body>
-    <main class="storm">
-      <div class="board-wrap">
-        <div id="board"></div>
-      </div>
+    <main>
+      <div class="mark" aria-hidden="true">♞</div>
+      <h1>Puzzle Storm</h1>
+      <p class="lead">Solve as many chess puzzles as you can in five minutes.</p>
 
-      <aside class="panel">
-        <div id="clock" class="clock">5:00</div>
-        <p id="hint" class="hint">Clock starts on your first move</p>
+      <ul>
+        <li>Everyone gets the same puzzles, from easy to hard.</li>
+        <li>A wrong move costs a mistake, not the puzzle. Try again or skip.</li>
+        <li>Most solved wins. Fewer mistakes breaks a tie.</li>
+      </ul>
 
-        <div class="score">
-          <span id="solved">0</span>
-          <label>solved</label>
-        </div>
-
-        <div id="turn" class="turn"></div>
-
-        <dl class="stats">
-          <dt>Puzzle rating</dt><dd id="rating">–</dd>
-          <dt>Mistakes</dt><dd id="mistakes">0</dd>
-          <dt>Skipped</dt><dd id="skipped">0</dd>
-        </dl>
-
-        <button id="skip" class="skip" type="button">Skip puzzle</button>
-      </aside>
+      <p class="join">Open the storm link shared in Slack to join.</p>
     </main>
-
-    <div id="results" class="results" hidden>
-      <div class="card">
-        <h2>Time's up</h2>
-        <div id="results-body"></div>
-        <button id="again" type="button">Play again</button>
-      </div>
-    </div>
-
-    <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
