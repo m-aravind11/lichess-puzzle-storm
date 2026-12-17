@@ -45,6 +45,14 @@ const MIGRATIONS: { id: string; sql: string[] }[] = [
       )`,
     ],
   },
+  {
+    id: '002_player_identity',
+    sql: [
+      // Slack user id, or guest:<name> for admin invites; one player per person per storm.
+      'ALTER TABLE players ADD COLUMN user_id TEXT',
+      'CREATE UNIQUE INDEX players_storm_user ON players (storm_code, user_id)',
+    ],
+  },
 ];
 
 export async function runMigrations(db: Client): Promise<string[]> {

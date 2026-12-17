@@ -4,13 +4,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, test } from 'node:test';
 import { createClient, type Client } from '@libsql/client';
-import { createApp } from '../server/app.ts';
+import { createApp, type SlackConfig } from '../server/app.ts';
+import { signInvite } from '../server/invite.ts';
 import { runMigrations } from '../server/migrations.ts';
 import { replay } from '../server/replay.ts';
 import { makeUci } from 'chessops/util';
 import { Puzzle, type PuzzleData } from '../src/puzzle.ts';
 
 const SECRET = 'test-secret';
+const INVITE_SECRET = 'invite-secret';
 const set: { puzzles: PuzzleData[] } = JSON.parse(
   readFileSync(new URL('./fixtures/puzzles.json', import.meta.url), 'utf8'),
 );
@@ -31,7 +33,7 @@ beforeEach(async () => {
     'write',
   );
   clock = 1_700_000_000_000;
-  handle = createApp({ db, adminSecret: SECRET, now: () => clock });
+  handle = createApp({ db, adminSecret: SECRET, inviteSecret: INVITE_SECRET, now: () => clock });
 });
 
 async function call(method: string, path: string, opts: { body?: unknown; token?: string; headers?: Record<string, string> } = {}) {
@@ -56,8 +58,13 @@ async function createStorm(body: Record<string, unknown> = {}) {
   return res.body;
 }
 
-async function joinAs(code: string, name: string) {
-  const res = await call('POST', `/api/storms/${code}/players`, { body: { name } });
+const inviteFor = (code: string, name: string, userId = `U-${name}`, ttlSec = 3600, secret = INVITE_SECRET) =>
+  signInvite(secret, { code, userId, name, expiresAt: Math.floor(clock / 1000) + ttlSec });
+
+const joinWith = (code: string, invite: unknown) => call('POST', `/api/storms/${code}/players`, { body: { invite } });
+
+async function joinAs(code: string, name: string, userId?: string) {
+  const res = await joinWith(code, inviteFor(code, name, userId));
   assert.equal(res.status, 201, JSON.stringify(res.body));
   return res.body as { playerId: string; token: string; name: string };
 }
@@ -94,13 +101,13 @@ async function clockStart(code: string) {
 test('names are unique per storm, ignoring case and spacing', async () => {
   const storm = await createStorm();
   await joinAs(storm.code, 'Magnus');
-  const dup = await call('POST', `/api/storms/${storm.code}/players`, { body: { name: '  magnus ' } });
+  const dup = await joinWith(storm.code, inviteFor(storm.code, '  magnus ', 'U-other'));
   assert.equal(dup.status, 409);
   assert.equal(dup.body.error, 'name_taken');
 
   const other = await createStorm();
   await joinAs(other.code, 'Magnus');
-  assert.equal((await call('POST', `/api/storms/${storm.code}/players`, { body: { name: '' } })).status, 400);
+  assert.equal((await joinWith(storm.code, inviteFor(storm.code, '', 'U-blank'))).status, 400);
 });
 
 test('manual storm: lobby, admin start, verified progress, leaderboard', async () => {
@@ -159,7 +166,7 @@ test('manual storm: lobby, admin start, verified progress, leaderboard', async (
   clock += 300_000 + 15_001;
   assert.equal((await progress(alice.token, { index: 2, moves: [], result: 'skipped' })).body.error, 'time_up');
   assert.equal((await call('POST', `/api/storms/${storm.code}/run:start`, { token: bob.token })).body.error, 'too_late');
-  assert.equal((await call('POST', `/api/storms/${storm.code}/players`, { body: { name: 'Carol' } })).body.error, 'join_closed');
+  assert.equal((await joinWith(storm.code, inviteFor(storm.code, 'Carol'))).body.error, 'join_closed');
 });
 
 test('scheduled storm counts down and can be started early', async () => {
@@ -353,7 +360,7 @@ test('a full storm refuses new players', async () => {
     })),
     'write',
   );
-  const res = await call('POST', `/api/storms/${storm.code}/players`, { body: { name: 'Late' } });
+  const res = await joinWith(storm.code, inviteFor(storm.code, 'Late'));
   assert.equal(res.body.error, 'storm_full');
 });
 
@@ -403,4 +410,144 @@ test('replay accepts castling as king-two-squares, any mate, and needs a promoti
   assert.deepEqual(replay(promo, ['a7a8q']), { solved: true, mistakes: 0 });
   assert.deepEqual(replay(promo, ['a7a8n', 'a7a8q']), { solved: true, mistakes: 1 });
   assert.equal(replay(promo, ['a7a8']), null);
+});
+
+test('joining needs a valid, unexpired invite for this storm', async () => {
+  const storm = await createStorm();
+  const other = await createStorm();
+  const valid = inviteFor(storm.code, 'Alice');
+  const [payload, sig] = valid.split('.');
+  const forged = Buffer.from(JSON.stringify({ s: storm.code, u: 'U-Alice', n: 'Bob', exp: 2e9 })).toString('base64url');
+  const cases: [unknown, string][] = [
+    [undefined, 'invalid_invite'],
+    [42, 'invalid_invite'],
+    ['', 'invalid_invite'],
+    [`${forged}.${sig}`, 'invalid_invite'],
+    [`${payload}.${sig.slice(0, -2)}`, 'invalid_invite'],
+    [inviteFor(storm.code, 'Alice', 'U-Alice', 3600, 'wrong-secret'), 'invalid_invite'],
+    [inviteFor(other.code, 'Alice'), 'invalid_invite'],
+    [inviteFor(storm.code, 'Alice', 'U-Alice', 0), 'invite_expired'],
+  ];
+  for (const [invite, error] of cases) {
+    const res = await joinWith(storm.code, invite);
+    assert.equal(res.status, 401, String(invite));
+    assert.equal(res.body.error, error, String(invite));
+  }
+
+  const closed = createApp({ db, adminSecret: SECRET, inviteSecret: undefined, now: () => clock });
+  const res = await closed(new Request(`http://storm.test/api/storms/${storm.code}/players`, {
+    method: 'POST',
+    body: JSON.stringify({ invite: valid }),
+  }));
+  assert.equal(res.status, 401, 'fails closed without a secret');
+});
+
+test('an invite from the Slack bot verifies here', async () => {
+  // Same token as GOLDEN_TOKEN in the bot's tests/test_storm_invites.py.
+  const golden =
+    'eyJzIjoiYWJjMjM0IiwidSI6IlUxMjMiLCJuIjoibWFnbnVzIiwiZXhwIjoxNzAwMDAzNjAwfQ.FnhhNM-GTFiS86ieefgtGEH-ff-jMlrS5E2ZUC_nZiM';
+  const storm = await createStorm();
+  await db.execute({ sql: 'UPDATE storms SET code = ? WHERE code = ?', args: ['abc234', storm.code] });
+  const bot = createApp({ db, adminSecret: SECRET, inviteSecret: 'shared-test-secret', now: () => clock });
+  const res = await bot(new Request('http://storm.test/api/storms/abc234/players', {
+    method: 'POST',
+    body: JSON.stringify({ invite: golden }),
+  }));
+  assert.equal(res.status, 201);
+  assert.equal((await res.json()).name, 'magnus');
+});
+
+test('the same person rejoining gets their player back, even after joining closes', async () => {
+  const { code, puzzles } = await liveStorm();
+  const first = await startedPlayer(code, 'Alice');
+  await progress(code, first.token, { index: 0, moves: playerMoves(puzzles[0]), result: 'solved' });
+  clock += 60_000;
+
+  const again = await joinWith(code, inviteFor(code, 'Alice'));
+  assert.equal(again.status, 200);
+  assert.equal(again.body.playerId, first.playerId);
+  assert.equal((await call('GET', `/api/storms/${code}/me`, { token: first.token })).status, 401, 'old token is replaced');
+  const me = await call('GET', `/api/storms/${code}/me`, { token: again.body.token });
+  assert.equal(me.body.run.solved, 1);
+
+  const renamed = await joinWith(code, inviteFor(code, 'Alice Renamed', 'U-Alice'));
+  assert.equal(renamed.body.name, 'Alice', 'the first name sticks');
+
+  clock += 300_000;
+  assert.equal((await call('GET', `/api/storms/${code}/leaderboard`)).body.phase, 'over');
+  const over = await joinWith(code, inviteFor(code, 'Alice'));
+  assert.equal(over.status, 409);
+  assert.equal(over.body.error, 'storm_over');
+  assert.equal((await call('GET', `/api/storms/${code}/me`, { token: renamed.body.token })).status, 200, 'an open session still sees results');
+});
+
+test('long names from Slack are clipped, not refused', async () => {
+  const storm = await createStorm();
+  const p = await joinAs(storm.code, '♞'.repeat(25), 'U-long');
+  assert.equal([...p.name].length, 20);
+});
+
+test('admin invites let guests join under a fixed name', async () => {
+  const storm = await createStorm();
+  assert.equal((await call('POST', `/admin/storms/${storm.code}/invites`, { body: { name: 'Guest' } })).status, 401);
+  const res = await admin('POST', `/admin/storms/${storm.code}/invites`, { name: 'Guest' });
+  assert.equal(res.status, 201);
+  assert.equal(res.body.expiresAt, clock - (clock % 1000) + 86_400_000);
+  const invite = new URL(res.body.url).searchParams.get('invite');
+  assert.ok(res.body.url.startsWith(`http://storm.test/s/${storm.code}?invite=`));
+  const joined = await joinWith(storm.code, invite);
+  assert.equal(joined.status, 201);
+  assert.equal(joined.body.name, 'Guest');
+
+  const closed = createApp({ db, adminSecret: SECRET, inviteSecret: undefined, now: () => clock });
+  const off = await closed(new Request(`http://storm.test/admin/storms/${storm.code}/invites`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${SECRET}` },
+    body: JSON.stringify({ name: 'Guest' }),
+  }));
+  assert.equal(off.status, 503);
+});
+
+function slackApp(reply: unknown, slack: SlackConfig | null = { token: 'xoxb-test', channel: 'C123' }) {
+  const sent: { url: string; init: RequestInit }[] = [];
+  const fakeFetch = (async (url: string, init: RequestInit) => {
+    sent.push({ url, init });
+    return new Response(JSON.stringify(reply));
+  }) as unknown as typeof fetch;
+  const app = createApp({ db, adminSecret: SECRET, inviteSecret: INVITE_SECRET, slack: slack ?? undefined, fetch: fakeFetch, now: () => clock });
+  const post = (code: string, token = SECRET) =>
+    app(new Request(`http://storm.test/admin/storms/${code}:announce`, { method: 'POST', headers: { authorization: `Bearer ${token}` } }));
+  return { sent, post };
+}
+
+test('admin posts a storm to Slack with a Join button', async () => {
+  const storm = await createStorm({ name: 'Friday <storm>' });
+  const { sent, post } = slackApp({ ok: true, channel: 'C123', ts: '1.2' });
+
+  assert.equal((await post(storm.code, 'wrong')).status, 401);
+  const res = await post(storm.code);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { channel: 'C123', ts: '1.2' });
+
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].url, 'https://slack.com/api/chat.postMessage');
+  assert.equal((sent[0].init.headers as Record<string, string>).authorization, 'Bearer xoxb-test');
+  const msg = JSON.parse(String(sent[0].init.body));
+  assert.equal(msg.channel, 'C123');
+  assert.match(msg.blocks[0].text.text, /Friday &lt;storm&gt;/);
+  const button = msg.blocks[1].elements[0];
+  assert.deepEqual([button.action_id, button.value], ['join_storm', storm.code]);
+});
+
+test('posting to Slack reports failures and refuses closed storms', async () => {
+  const storm = await createStorm();
+  const failing = await slackApp({ ok: false, error: 'channel_not_found' }).post(storm.code);
+  assert.equal(failing.status, 502);
+  assert.match((await failing.json()).message, /channel_not_found/);
+
+  assert.equal((await slackApp({ ok: true }, null).post(storm.code)).status, 503);
+
+  await clockStart(storm.code);
+  clock += 31_000;
+  assert.equal((await slackApp({ ok: true }).post(storm.code)).status, 409);
 });

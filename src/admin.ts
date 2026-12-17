@@ -10,6 +10,7 @@ interface Storm {
   startsAt: number | null;
   durationSec: number;
   joinWindowSec: number;
+  joinable: boolean;
   players: number;
   now: number;
 }
@@ -46,6 +47,7 @@ const ui = {
   countdown: $<HTMLSelectElement>('countdown'),
   start: $<HTMLButtonElement>('start'),
   shareUrl: $<HTMLInputElement>('share-url'),
+  postSlack: $<HTMLButtonElement>('post-slack'),
   open: $<HTMLAnchorElement>('open'),
   players: $('players'),
   playerCount: $('player-count'),
@@ -214,6 +216,7 @@ function renderDetail() {
   if (ui.shareUrl.value !== s.url) ui.shareUrl.value = s.url;
   ui.open.href = s.url;
   ui.startGroup.hidden = !canStart(s);
+  ui.postSlack.hidden = !s.joinable;
 }
 
 function renderView() {
@@ -426,6 +429,15 @@ $('copy').addEventListener('click', () => {
 });
 
 ui.shareUrl.addEventListener('focus', () => ui.shareUrl.select());
+
+ui.postSlack.addEventListener('click', () => {
+  const s = current();
+  if (!s) return;
+  busy(ui.postSlack, 'Posting…', async () => {
+    await api('POST', `/admin/storms/${s.code}:announce`);
+    toast('Posted to Slack');
+  });
+});
 
 ui.start.addEventListener('click', () => {
   const s = current();

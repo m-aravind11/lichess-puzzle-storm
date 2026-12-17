@@ -17,6 +17,6 @@ export default defineConfig({
     url: `http://localhost:${PORT}`,
     // Never reuse a running dev server: it may point at a real database.
     reuseExistingServer: false,
-    env: { TURSO_DATABASE_URL: `file:${E2E_DB}`, TURSO_AUTH_TOKEN: '', ADMIN_SECRET: E2E_SECRET },
+    env: { TURSO_DATABASE_URL: `file:${E2E_DB}`, TURSO_AUTH_TOKEN: '', ADMIN_SECRET: E2E_SECRET, STORM_INVITE_SECRET: 'e2e-invite-secret' },
   },
 });
