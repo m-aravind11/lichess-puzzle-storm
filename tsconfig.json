@@ -22,6 +22,8 @@
     "src",
     "server",
     "api",
-    "vite.config.ts"
+    "vite.config.ts",
+    "e2e",
+    "playwright.config.ts"
   ]
 }

@@ -53,6 +53,7 @@ const $ = (id: string) => document.getElementById(id)!;
 const ui = {
   lobby: $('lobby'),
   title: $('storm-name'),
+  meta: $('storm-meta'),
   status: $('storm-status'),
   joinForm: $('join-form') as HTMLFormElement,
   nameInput: $('join-name') as HTMLInputElement,
@@ -98,6 +99,8 @@ export async function runStorm(code: string) {
   startsAt = storm.startsAt;
   phase = storm.phase;
   ui.title.textContent = storm.name;
+  const secs = storm.durationSec;
+  ui.meta.textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')} on the clock`;
   document.title = storm.name;
 
   let run: Run | null = null;
@@ -250,6 +253,7 @@ export async function runStorm(code: string) {
     play([], {
       index: run.nextIndex,
       stats: { solved: run.solved, mistakes: run.mistakes, skipped: run.skipped, best: run.bestRating },
+      durationMs: storm.durationSec * 1000,
     }, { onEnd: () => (ui.resultsExtra.hidden = false) });
   }
 

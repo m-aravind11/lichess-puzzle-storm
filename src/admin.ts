@@ -130,6 +130,11 @@ function statusText(s: Storm) {
   return `Over · ${new Date(s.startsAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`;
 }
 
+function parseClock(text: string) {
+  const [m, s = '0'] = text.trim().split(':');
+  return Number(m) * 60 + Number(s);
+}
+
 const canStart = (s: Storm) => s.startsAt === null || serverNow() < s.startsAt;
 
 function renderList() {
@@ -139,7 +144,7 @@ function renderList() {
       const tr = el(
         'tr',
         { className: s.code === selected ? 'selected' : '' },
-        el('td', {}, el('strong', { textContent: s.name }), el('span', { className: 'code', textContent: ` /s/${s.code}` })),
+        el('td', {}, el('strong', { textContent: s.name }), el('span', { className: 'code', textContent: ` /s/${s.code} · ${clockText(s.durationSec * 1000)}` })),
         el('td', { className: `phase-${s.phase}`, textContent: statusText(s) }),
         el('td', { className: 'num', textContent: String(s.players) }),
         el('td', { className: 'num' }, el('button', { type: 'button', textContent: 'Manage' })),
@@ -291,7 +296,7 @@ form.addEventListener('submit', (ev) => {
     count: num('count'),
     minRating: num('minRating'),
     maxRating: num('maxRating'),
-    durationSec: num('minutes') * 60,
+    durationSec: parseClock(String(data.get('clock'))),
     joinWindowSec: num('joinWindowSec'),
   };
   const name = String(data.get('name') ?? '').trim();

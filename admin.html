@@ -34,7 +34,7 @@
           <label>Puzzles <input name="count" type="number" min="1" max="500" value="150" /></label>
           <label>Min rating <input name="minRating" type="number" min="400" max="3200" step="50" value="700" /></label>
           <label>Max rating <input name="maxRating" type="number" min="400" max="3200" step="50" value="2400" /></label>
-          <label>Minutes <input name="minutes" type="number" min="1" max="60" value="5" /></label>
+          <label>Clock (m:ss) <input name="clock" value="5:00" pattern="\d{1,2}(:[0-5]\d)?" title="Minutes, or m:ss — 0:30 to 60:00" required /></label>
           <label>Join window (s) <input name="joinWindowSec" type="number" min="0" max="3600" value="60" /></label>
           <button type="submit" class="primary">Create storm</button>
         </form>

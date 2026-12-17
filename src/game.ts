@@ -20,7 +20,7 @@ export interface Stats {
 export interface PlayOptions {
   index?: number;
   stats?: Stats;
-  durationMs?: number;
+  durationMs: number;
   elapsedMs?: number;
 }
 
@@ -46,7 +46,7 @@ const ui = {
 };
 
 let puzzles: PuzzleData[] = [];
-let opts: PlayOptions = {};
+let opts: PlayOptions = { durationMs: 0 };
 let hooks: GameHooks = {};
 let puzzle: Puzzle;
 let index = 0;
@@ -66,7 +66,7 @@ const cg = Chessground(ui.board, {
 const moveKeys = (m: Move): Key[] =>
   'from' in m ? [makeSquare(m.from) as Key, makeSquare(m.to) as Key] : [makeSquare(m.to) as Key];
 
-const duration = () => opts.durationMs ?? 5 * 60 * 1000;
+const duration = () => opts.durationMs;
 
 function sync() {
   const pos = puzzle.pos;
@@ -195,7 +195,7 @@ function endRun() {
   hooks.onEnd?.({ ...stats });
 }
 
-export function play(set: PuzzleData[], options: PlayOptions = {}, gameHooks: GameHooks = {}) {
+export function play(set: PuzzleData[], options: PlayOptions, gameHooks: GameHooks = {}) {
   puzzles = set;
   opts = options;
   hooks = gameHooks;

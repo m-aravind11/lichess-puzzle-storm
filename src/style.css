@@ -248,6 +248,12 @@ button:hover {
   display: none !important;
 }
 
+.meta {
+  margin: -6px 0 12px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
 .status {
   margin: 0 0 16px;
   font-size: 18px;

@@ -7,7 +7,8 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "test": "node --import ./test/setup.mjs --experimental-strip-types --no-warnings --test 'test/*.test.ts'",
-    "import-puzzles": "node --env-file-if-exists=.env --experimental-strip-types --no-warnings scripts/import-puzzles.mjs"
+    "import-puzzles": "node --env-file-if-exists=.env --experimental-strip-types --no-warnings scripts/import-puzzles.mjs",
+    "test:e2e": "playwright test"
   },
   "repository": {
     "type": "git",
@@ -26,6 +27,7 @@
     "chessops": "^0.15.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@types/node": "^22.20.8",
     "typescript": "^7.0.2",
     "vite": "^8.3.8"

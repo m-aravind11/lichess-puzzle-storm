@@ -36,9 +36,9 @@ export function pickSet(candidates: Candidate[], opts: SelectOptions): Candidate
     buckets.get(b)!.push(c);
   }
 
-  // Sort before shuffling so output depends only on the seed, not input order.
+  // Sort buckets and their contents before shuffling so output depends only on the seed, not input order.
   const rand = mulberry32(opts.seed);
-  for (const list of buckets.values()) {
+  for (const [, list] of [...buckets].sort(([a], [b]) => a - b)) {
     list.sort((a, b) => a.id.localeCompare(b.id));
     for (let i = list.length - 1; i > 0; i--) {
       const j = Math.floor(rand() * (i + 1));

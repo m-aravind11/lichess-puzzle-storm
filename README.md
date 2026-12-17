@@ -6,8 +6,11 @@ A custom web-app implementation of the PuzzleStorm feature with real-time leader
 ```sh
 npm install
 npm run dev        # http://localhost:5173
-npm test
+npm test           # unit + API tests
+npm run test:e2e   # browser test of a full storm (first: npx playwright install chromium)
 ```
+
+CI runs both on every pull request.
 
 ## Puzzles
 
@@ -34,8 +37,9 @@ link and picks a name; there is no sign-in.
   new player; the admin can rename or remove players.
 - **Start.** Per storm: give `startsAt` when creating it, or leave it out and start it from the
   admin API (with a short countdown). A scheduled storm can also be started early.
-- **Clock.** Each player's 5:00 starts when the storm starts, or when they arrive within the
-  join window (`joinWindowSec`, default 60). One run per player.
+- **Clock.** Set per storm (`durationSec`, default 300, minimum 30 for quick demos). Each player's
+  clock starts when the storm starts, or when they arrive within the join window
+  (`joinWindowSec`, default 60). One run per player.
 - **Scoring.** Each finished or skipped puzzle is posted with the moves tried; the server replays
   them, so the leaderboard counts only real solves. Ranked by solved, then fewer mistakes.
 - **Leaderboard.** Clients poll every 2s; responses are CDN-cached for 1s, so load does not grow
