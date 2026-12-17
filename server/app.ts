@@ -143,7 +143,7 @@ function announcement(s: Storm, puzzles: PuzzleData[], channel: string) {
         : `Joining closes at ${slackTime(s.startsAt + s.joinWindowSec * 1000, '{time}', 'the start')}.`;
   return {
     channel,
-    text: `<!here> Puzzle Storm: ${mrkdwn(s.name)}. Click Join to get your personal link.`,
+    text: `<!channel> Puzzle Storm: ${mrkdwn(s.name)}. Click Join to get your personal link.`,
     blocks: [
       { type: 'header', text: { type: 'plain_text', text: `⚡ ${s.name}`, emoji: true } },
       {
