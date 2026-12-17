@@ -127,26 +127,47 @@ function intOption(body: Record<string, unknown>, key: string, fallback: number,
 
 const mrkdwn = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
+const slackTime = (ms: number, format: string, fallback: string) =>
+  `<!date^${Math.floor(ms / 1000)}^${format}|${fallback}>`;
+
 /** Slack message whose Join button the Slack bot answers with a personal invite. */
-function announcement(s: Storm, channel: string) {
-  const clock = `${Math.floor(s.durationSec / 60)}:${String(s.durationSec % 60).padStart(2, '0')}`;
-  const when =
-    s.startsAt === null
-      ? 'Starts when the host says go.'
-      : `Starts <!date^${Math.floor(s.startsAt / 1000)}^{date_short_pretty} at {time}|soon>.`;
+function announcement(s: Storm, puzzles: PuzzleData[], channel: string) {
+  const clock = s.durationSec % 60 ? `${Math.floor(s.durationSec / 60)}:${String(s.durationSec % 60).padStart(2, '0')}` : `${s.durationSec / 60} min`;
+  const window = s.joinWindowSec % 60 ? `${s.joinWindowSec}s` : `${s.joinWindowSec / 60} min`;
+  const starts = s.startsAt === null ? 'When the host kicks it off' : slackTime(s.startsAt, '{date_short_pretty}, {time}', 'soon');
+  const closes =
+    s.joinWindowSec === 0
+      ? 'Joining closes when it starts.'
+      : s.startsAt === null
+        ? `Joining closes ${window} after the start.`
+        : `Joining closes at ${slackTime(s.startsAt + s.joinWindowSec * 1000, '{time}', 'the start')}.`;
   return {
     channel,
-    text: `${s.name}: click Join to get your personal link.`,
+    text: `<!channel> Puzzle Storm: ${mrkdwn(s.name)}. Click Join to get your personal link.`,
     blocks: [
+      { type: 'header', text: { type: 'plain_text', text: `⚡ ${s.name}`, emoji: true } },
       {
         type: 'section',
-        text: { type: 'mrkdwn', text: `:zap: *${mrkdwn(s.name)}*\n${clock} on the clock. ${when}\nClick *Join* to get your personal link.` },
+        text: { type: 'mrkdwn', text: '<!channel> Puzzle Storm is on! Solve as many puzzles as you can before the clock runs out. Everyone gets the same set.' },
+      },
+      {
+        type: 'section',
+        fields: [
+          { type: 'mrkdwn', text: `*:alarm_clock: Starts*\n${starts}` },
+          { type: 'mrkdwn', text: `*:stopwatch: Clock*\n${clock}` },
+          { type: 'mrkdwn', text: `*:jigsaw: Puzzles*\n${puzzles.length}` },
+          { type: 'mrkdwn', text: `*:chart_with_upwards_trend: Ranking*\nMost solved, then fewest mistakes` },
+        ],
       },
       {
         type: 'actions',
         elements: [
-          { type: 'button', style: 'primary', text: { type: 'plain_text', text: 'Join' }, action_id: 'join_storm', value: s.code },
+          { type: 'button', style: 'primary', text: { type: 'plain_text', text: '⚡ Join storm', emoji: true }, action_id: 'join_storm', value: s.code },
         ],
+      },
+      {
+        type: 'context',
+        elements: [{ type: 'mrkdwn', text: `Join gives you a personal link, just for you. ${closes}` }],
       },
     ],
   };
@@ -362,7 +383,7 @@ export function createApp({ db, adminSecret, inviteSecret, slack, fetch: fetchIm
     const res = await fetchImpl('https://slack.com/api/chat.postMessage', {
       method: 'POST',
       headers: { authorization: `Bearer ${slack.token}`, 'content-type': 'application/json; charset=utf-8' },
-      body: JSON.stringify(announcement(storm, slack.channel)),
+      body: JSON.stringify(announcement(storm, await getPuzzles(code), slack.channel)),
     });
     const data = await res.json().catch(() => null);
     if (!data?.ok) {

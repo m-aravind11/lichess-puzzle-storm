@@ -534,8 +534,15 @@ test('admin posts a storm to Slack with a Join button', async () => {
   assert.equal((sent[0].init.headers as Record<string, string>).authorization, 'Bearer xoxb-test');
   const msg = JSON.parse(String(sent[0].init.body));
   assert.equal(msg.channel, 'C123');
-  assert.match(msg.blocks[0].text.text, /Friday &lt;storm&gt;/);
-  const button = msg.blocks[1].elements[0];
+  assert.match(msg.text, /^<!channel> .*Friday &lt;storm&gt;/);
+  assert.equal(msg.blocks[0].text.text, '⚡ Friday <storm>');
+  assert.match(msg.blocks[1].text.text, /^<!channel> /);
+  const fields = msg.blocks[2].fields.map((f: { text: string }) => f.text).join('\n');
+  assert.match(fields, /When the host kicks it off/);
+  assert.match(fields, /5 min/);
+  assert.match(fields, /Puzzles\*\n20$/m);
+  assert.match(msg.blocks[4].elements[0].text, /Joining closes 30s after the start/);
+  const button = msg.blocks[3].elements[0];
   assert.deepEqual([button.action_id, button.value], ['join_storm', storm.code]);
 });
 
