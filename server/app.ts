@@ -148,7 +148,7 @@ function announcement(s: Storm, puzzles: PuzzleData[], channel: string) {
       { type: 'header', text: { type: 'plain_text', text: `⚡ ${s.name}`, emoji: true } },
       {
         type: 'section',
-        text: { type: 'mrkdwn', text: '<!here> Puzzle Storm is on! Solve as many puzzles as you can before the clock runs out. Everyone gets the same set.' },
+        text: { type: 'mrkdwn', text: '<!channel> Puzzle Storm is on! Solve as many puzzles as you can before the clock runs out. Everyone gets the same set.' },
       },
       {
         type: 'section',
