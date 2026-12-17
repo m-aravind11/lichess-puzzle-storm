@@ -6,8 +6,9 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "puzzles": "node scripts/build-puzzles.mjs",
-    "test": "node --experimental-strip-types --no-warnings --test 'test/*.test.ts'"
+    "test": "node --import ./test/setup.mjs --experimental-strip-types --no-warnings --test 'test/*.test.ts'",
+    "import-puzzles": "node --env-file-if-exists=.env --experimental-strip-types --no-warnings scripts/import-puzzles.mjs",
+    "test:e2e": "playwright test"
   },
   "repository": {
     "type": "git",
@@ -21,10 +22,13 @@
   },
   "homepage": "https://github.com/m-aravind11/lichess-puzzle-storm#readme",
   "dependencies": {
+    "@libsql/client": "^0.18.0",
     "@lichess-org/chessground": "^10.1.1",
     "chessops": "^0.15.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
+    "@types/node": "^22.20.8",
     "typescript": "^7.0.2",
     "vite": "^8.3.8"
   },
