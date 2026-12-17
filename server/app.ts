@@ -1,13 +1,22 @@
 import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { Client, Row } from '@libsql/client';
 import type { PuzzleData } from '../src/puzzle.js';
+import { signInvite, verifyInvite } from './invite.js';
 import { runMigrations } from './migrations.js';
 import { replay } from './replay.js';
 import { mulberry32, pickSet, type Candidate } from './select.js';
 
+export interface SlackConfig {
+  token: string;
+  channel: string;
+}
+
 export interface AppOptions {
   db: Client;
   adminSecret: string | undefined;
+  inviteSecret: string | undefined;
+  slack?: SlackConfig;
+  fetch?: typeof fetch;
   now?: () => number;
 }
 
@@ -18,6 +27,8 @@ const GRACE_MS = 15_000;
 const CANDIDATE_POOL = 8000;
 const MAX_PLAYERS = 300;
 const MAX_ATTEMPTS = 60;
+const ADMIN_INVITE_TTL_SEC = 24 * 3600;
+const MAX_NAME = 20;
 const CODE_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
 const UCI = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
 
@@ -95,8 +106,8 @@ const json = (body: unknown, status = 200, headers: Record<string, string> = {})
 function normalizeName(raw: unknown): { name: string; key: string } {
   if (typeof raw !== 'string') throw new HttpError(400, 'invalid_name', 'Name is required');
   const name = raw.normalize('NFKC').trim().replace(/\s+/g, ' ');
-  if (!name || name.length > 20 || /\p{C}/u.test(name))
-    throw new HttpError(400, 'invalid_name', 'Name must be 1–20 characters');
+  if (!name || [...name].length > MAX_NAME || /\p{C}/u.test(name))
+    throw new HttpError(400, 'invalid_name', `Name must be 1–${MAX_NAME} characters`);
   return { name, key: name.toLowerCase() };
 }
 
@@ -114,9 +125,36 @@ function intOption(body: Record<string, unknown>, key: string, fallback: number,
   return v as number;
 }
 
+const mrkdwn = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** Slack message whose Join button the Slack bot answers with a personal invite. */
+function announcement(s: Storm, channel: string) {
+  const clock = `${Math.floor(s.durationSec / 60)}:${String(s.durationSec % 60).padStart(2, '0')}`;
+  const when =
+    s.startsAt === null
+      ? 'Starts when the host says go.'
+      : `Starts <!date^${Math.floor(s.startsAt / 1000)}^{date_short_pretty} at {time}|soon>.`;
+  return {
+    channel,
+    text: `${s.name}: click Join to get your personal link.`,
+    blocks: [
+      {
+        type: 'section',
+        text: { type: 'mrkdwn', text: `:zap: *${mrkdwn(s.name)}*\n${clock} on the clock. ${when}\nClick *Join* to get your personal link.` },
+      },
+      {
+        type: 'actions',
+        elements: [
+          { type: 'button', style: 'primary', text: { type: 'plain_text', text: 'Join' }, action_id: 'join_storm', value: s.code },
+        ],
+      },
+    ],
+  };
+}
+
 const isConstraintError = (e: unknown) => String((e as { code?: unknown })?.code ?? '').startsWith('SQLITE_CONSTRAINT');
 
-export function createApp({ db, adminSecret, now = Date.now }: AppOptions) {
+export function createApp({ db, adminSecret, inviteSecret, slack, fetch: fetchImpl = fetch, now = Date.now }: AppOptions) {
   const puzzleCache = new Map<string, PuzzleData[]>();
 
   const phase = (s: Storm, t = now()): Phase => {
@@ -264,25 +302,75 @@ export function createApp({ db, adminSecret, now = Date.now }: AppOptions) {
   }
 
   async function join(req: Request, code: string) {
-    const { name, key } = normalizeName((await readBody(req)).name);
+    const raw = (await readBody(req)).invite;
+    const invite = inviteSecret && typeof raw === 'string' ? verifyInvite(inviteSecret, raw) : null;
+    if (!invite || invite.code !== code)
+      throw new HttpError(401, 'invalid_invite', 'This link is not valid. Click Join in Slack for a new one.');
+    if (invite.expiresAt * 1000 <= now())
+      throw new HttpError(401, 'invite_expired', 'This link has expired. Click Join in Slack for a new one.');
     const storm = await getStorm(code);
+    if (phase(storm) === 'over') throw new HttpError(409, 'storm_over', 'This storm is over.');
+
+    const token = randomBytes(24).toString('base64url');
+    const tokenHash = sha256(token).toString('hex');
+    // Issuing a fresh token signs out the player's other devices.
+    const rejoin = async () => {
+      const { rows } = await db.execute({
+        sql: 'UPDATE players SET token_hash = ?, updated_at = ? WHERE storm_code = ? AND user_id = ? RETURNING id, name',
+        args: [tokenHash, now(), code, invite.userId],
+      });
+      return rows.length ? json({ playerId: String(rows[0].id), name: String(rows[0].name), token }) : null;
+    };
+    const existing = await rejoin();
+    if (existing) return existing;
+
+    const { name, key } = normalizeName(Array.from(invite.name).slice(0, MAX_NAME).join(''));
     if (!joinable(storm)) throw new HttpError(409, 'join_closed', 'This storm has already started');
     const { rows } = await db.execute({ sql: 'SELECT COUNT(*) AS n FROM players WHERE storm_code = ?', args: [code] });
     if (Number(rows[0].n) >= MAX_PLAYERS) throw new HttpError(409, 'storm_full', 'This storm is full');
 
     const id = randomUUID();
-    const token = randomBytes(24).toString('base64url');
     try {
       await db.execute({
-        sql: `INSERT INTO players (id, storm_code, name, name_key, token_hash, joined_at, updated_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        args: [id, code, name, key, sha256(token).toString('hex'), now(), now()],
+        sql: `INSERT INTO players (id, storm_code, user_id, name, name_key, token_hash, joined_at, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        args: [id, code, invite.userId, name, key, tokenHash, now(), now()],
       });
     } catch (e) {
-      if (isConstraintError(e)) throw new HttpError(409, 'name_taken', `“${name}” is already playing`);
-      throw e;
+      if (!isConstraintError(e)) throw e;
+      // A double click can race its own insert; that is a rejoin, not a name clash.
+      const raced = await rejoin();
+      if (raced) return raced;
+      throw new HttpError(409, 'name_taken', `“${name}” is already playing`);
     }
     return json({ playerId: id, name, token }, 201);
+  }
+
+  async function createInvite(req: Request, url: URL, code: string) {
+    if (!inviteSecret) throw new HttpError(503, 'invites_disabled', 'STORM_INVITE_SECRET is not set');
+    const { name, key } = normalizeName((await readBody(req)).name);
+    await getStorm(code);
+    const expiresAt = Math.floor(now() / 1000) + ADMIN_INVITE_TTL_SEC;
+    const token = signInvite(inviteSecret, { code, userId: `guest:${key}`, name, expiresAt });
+    return json({ url: `${url.origin}/s/${code}?invite=${token}`, expiresAt: expiresAt * 1000 }, 201);
+  }
+
+  async function announce(code: string) {
+    if (!slack) throw new HttpError(503, 'slack_disabled', 'SLACK_BOT_TOKEN and SLACK_CHANNEL_ID are not set');
+    const storm = await getStorm(code);
+    if (!joinable(storm)) throw new HttpError(409, 'join_closed', 'Joining has closed for this storm');
+    const res = await fetchImpl('https://slack.com/api/chat.postMessage', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${slack.token}`, 'content-type': 'application/json; charset=utf-8' },
+      body: JSON.stringify(announcement(storm, slack.channel)),
+    });
+    const data = await res.json().catch(() => null);
+    if (!data?.ok) {
+      const reason = data?.error ?? `HTTP ${res.status}`;
+      console.error('Slack chat.postMessage failed', reason);
+      throw new HttpError(502, 'slack_failed', `Slack rejected the post: ${reason}`);
+    }
+    return json({ channel: data.channel, ts: data.ts });
   }
 
   const runView = (p: Player) => ({
@@ -431,6 +519,8 @@ export function createApp({ db, adminSecret, now = Date.now }: AppOptions) {
     ['POST', /^\/admin\/storms$/, true, createStorm],
     ['POST', new RegExp(`^/admin/storms/${C}:start$`), true, startStorm],
     ['DELETE', new RegExp(`^/admin/storms/${C}$`), true, (_r, _u, code) => deleteStorm(code)],
+    ['POST', new RegExp(`^/admin/storms/${C}/invites$`), true, createInvite],
+    ['POST', new RegExp(`^/admin/storms/${C}:announce$`), true, (_r, _u, code) => announce(code)],
     ['PUT', new RegExp(`^/admin/storms/${C}/players/([\\w-]+)$`), true, (r, _u, code, id) => renamePlayer(r, code, id)],
     ['DELETE', new RegExp(`^/admin/storms/${C}/players/([\\w-]+)$`), true, (_r, _u, code, id) => deletePlayer(code, id)],
     ['GET', new RegExp(`^/api/storms/${C}$`), false, async (_r, url, code) => json(stormView(await getStorm(code), url))],

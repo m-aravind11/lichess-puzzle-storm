@@ -11,13 +11,21 @@ async function openAdmin(browser: Browser) {
   return page;
 }
 
-async function joinAs(browser: Browser, url: string, name: string) {
+async function inviteUrl(admin: Page, code: string, name: string): Promise<string> {
+  const res = await admin.request.post(`/admin/storms/${code}/invites`, {
+    headers: { authorization: `Bearer ${E2E_SECRET}` },
+    data: { name },
+  });
+  expect(res.status()).toBe(201);
+  return (await res.json()).url;
+}
+
+async function joinAs(browser: Browser, admin: Page, code: string, name: string) {
   const page = await (await browser.newContext()).newPage();
   await page.clock.install();
-  await page.goto(url);
-  await page.fill('#join-name', name);
-  await page.click('#join-form button');
-  await expect(page.locator('#join-form')).toBeHidden();
+  await page.goto(await inviteUrl(admin, code, name));
+  await expect(page.locator('#storm-status')).toHaveText('Waiting for the host to start…');
+  expect(new URL(page.url()).search, 'invite is stripped from the address bar').toBe('');
   return page;
 }
 
@@ -60,18 +68,20 @@ test('admin creates a storm, players join, play live, and resume after reload', 
   const url = await admin.locator('#share-url').inputValue();
   const code = url.split('/s/')[1];
 
-  const alice = await joinAs(browser, url, 'Alice');
-  const bob = await joinAs(browser, url, 'Bob');
+  const alice = await joinAs(browser, admin, code, 'Alice');
+  const bob = await joinAs(browser, admin, code, 'Bob');
   await expect(alice.locator('#storm-meta')).toHaveText('1:00 on the clock');
-  await expect(alice.locator('#storm-status')).toHaveText('Waiting for the host to start…');
   await expect(standingNames(alice, '#lobby-players')).toHaveText(['Alice', 'Bob']);
   await expect(admin.locator('#players tr')).toHaveCount(2);
 
-  const carol = await (await browser.newContext()).newPage();
-  await carol.goto(url);
-  await carol.fill('#join-name', 'alice');
-  await carol.click('#join-form button');
-  await expect(carol.locator('#join-error')).toContainText('already playing');
+  const stranger = await (await browser.newContext()).newPage();
+  await stranger.goto(url);
+  await expect(stranger.locator('#storm-status')).toHaveText('To join, click Join on the storm post in Slack.');
+  await stranger.goto(`${url}?invite=forged.token`);
+  await expect(stranger.locator('#storm-status')).toContainText('not valid');
+
+  await admin.click('#post-slack');
+  await expect(admin.locator('#toast')).toContainText('SLACK_BOT_TOKEN');
 
   await admin.selectOption('#countdown', '0');
   await admin.click('#start');

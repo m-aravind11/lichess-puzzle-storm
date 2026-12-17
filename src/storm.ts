@@ -1,5 +1,6 @@
 import { play, type Stats } from './game';
 import type { PuzzleData } from './puzzle';
+import { visibleRanks } from './standings';
 
 type Phase = 'waiting' | 'countdown' | 'live' | 'over';
 
@@ -48,6 +49,7 @@ class ApiError extends Error {
 }
 
 const POLL_MS = 2000;
+const NO_INVITE = 'To join, click Join on the storm post in Slack.';
 
 const $ = (id: string) => document.getElementById(id)!;
 const ui = {
@@ -55,9 +57,6 @@ const ui = {
   title: $('storm-name'),
   meta: $('storm-meta'),
   status: $('storm-status'),
-  joinForm: $('join-form') as HTMLFormElement,
-  nameInput: $('join-name') as HTMLInputElement,
-  joinError: $('join-error'),
   lobbyPlayers: $('lobby-players'),
   standings: $('standings'),
   standingsList: $('standings-list'),
@@ -67,6 +66,10 @@ const ui = {
 export async function runStorm(code: string) {
   const base = `/api/storms/${code}`;
   const sessionKey = `storm:${code}`;
+  const invite = new URLSearchParams(location.search).get('invite');
+  // Keep the personal link out of the address bar, history and screenshots.
+  if (invite) history.replaceState(null, '', location.pathname);
+  let joinError: string | null = null;
   let session: Session | null = JSON.parse(localStorage.getItem(sessionKey) ?? 'null');
   let offset = 0;
   let startsAt: number | null = null;
@@ -103,6 +106,16 @@ export async function runStorm(code: string) {
   ui.meta.textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')} on the clock`;
   document.title = storm.name;
 
+  if (invite) {
+    try {
+      const joined = await api<Session>('POST', `${base}/players`, { invite });
+      session = { playerId: joined.playerId, token: joined.token, name: joined.name };
+      localStorage.setItem(sessionKey, JSON.stringify(session));
+    } catch (e) {
+      joinError = e instanceof Error ? e.message : 'Could not join';
+    }
+  }
+
   let run: Run | null = null;
   if (session) {
     try {
@@ -122,31 +135,37 @@ export async function runStorm(code: string) {
     if (playing || lockedOut) return;
     let text: string;
     if (phase === 'over') text = 'This storm is over.';
+    else if (!session && joinError) text = joinError;
     else if (!session && !storm.joinable) text = 'Joining has closed for this storm.';
-    else if (startsAt === null) text = session ? 'Waiting for the host to start…' : 'Pick a name to join.';
+    else if (startsAt === null) text = session ? 'Waiting for the host to start…' : NO_INVITE;
     else {
       const ms = startsAt - serverNow();
       if (ms > 0) {
         const s = Math.ceil(ms / 1000);
         text = `Starts in ${s >= 3600 ? `${Math.floor(s / 3600)}h ` : ''}${Math.floor((s % 3600) / 60)}:${String(s % 60).padStart(2, '0')}`;
-      } else text = session ? 'Starting…' : 'Pick a name to join — the storm is live.';
+      } else text = session ? 'Starting…' : `The storm is live. ${NO_INVITE}`;
     }
     ui.status.textContent = text;
   }
 
-  function renderPlayers(target: HTMLElement, limit: number) {
+  function renderPlayers(target: HTMLElement, condensed: boolean) {
     const me = session?.playerId;
-    const rows = standings.slice(0, limit);
     const mine = standings.findIndex((p) => p.id === me);
-    if (mine >= limit) rows.push(standings[mine]);
+    const rows = condensed ? visibleRanks(standings.length, mine) : standings.map((_, i) => i);
     target.replaceChildren(
-      ...rows.map((p) => {
+      ...rows.map((i) => {
         const li = document.createElement('li');
+        if (i === null) {
+          li.className = 'gap';
+          li.textContent = '…';
+          return li;
+        }
+        const p = standings[i];
         li.classList.toggle('me', p.id === me);
         li.classList.toggle('done', p.state === 'done');
         const rank = document.createElement('span');
         rank.className = 'rank';
-        rank.textContent = String(standings.indexOf(p) + 1);
+        rank.textContent = String(i + 1);
         const name = document.createElement('span');
         name.className = 'name';
         name.textContent = p.name;
@@ -169,9 +188,9 @@ export async function runStorm(code: string) {
         phase = data.phase;
         startsAt = data.startsAt;
         standings = data.players;
-        renderPlayers(ui.lobbyPlayers, 100);
-        renderPlayers(ui.standingsList, 10);
-        if (!ui.resultsExtra.hidden) renderPlayers(ui.resultsExtra, 20);
+        renderPlayers(ui.lobbyPlayers, false);
+        renderPlayers(ui.standingsList, true);
+        if (!ui.resultsExtra.hidden) renderPlayers(ui.resultsExtra, true);
       }
     } catch {}
     if (phase !== 'over') setTimeout(poll, POLL_MS);
@@ -212,7 +231,7 @@ export async function runStorm(code: string) {
           onPuzzleDone: report,
           onEnd: () => {
             ui.resultsExtra.hidden = false;
-            renderPlayers(ui.resultsExtra, 20);
+            renderPlayers(ui.resultsExtra, true);
           },
         },
       );
@@ -226,24 +245,6 @@ export async function runStorm(code: string) {
       setTimeout(begin, POLL_MS);
     }
   }
-
-  ui.joinForm.addEventListener('submit', async (ev) => {
-    ev.preventDefault();
-    ui.joinError.textContent = '';
-    try {
-      const joined = await api<Session>('POST', `${base}/players`, { name: ui.nameInput.value });
-      session = { playerId: joined.playerId, token: joined.token, name: joined.name };
-      localStorage.setItem(sessionKey, JSON.stringify(session));
-      ui.joinForm.hidden = true;
-      renderStatus();
-      etag = null;
-    } catch (e) {
-      ui.joinError.textContent = e instanceof Error ? e.message : 'Could not join';
-    }
-  });
-
-  ui.joinForm.hidden = !!session || !storm.joinable;
-  if (!ui.joinForm.hidden) ui.nameInput.focus();
 
   // A finished run reopened after its clock: show results instead of an empty board.
   if (run?.startedAt && serverNow() - run.startedAt >= storm.durationSec * 1000) {
