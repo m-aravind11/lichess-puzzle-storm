@@ -222,8 +222,8 @@ export function createApp({ db, adminSecret, now = Date.now }: AppOptions) {
     let picked: Candidate[];
     try {
       picked = pickSet(candidates, { seed, count, minRating, maxRating });
-    } catch (e) {
-      throw new HttpError(409, 'not_enough_puzzles', (e as Error).message);
+    } catch {
+      throw new HttpError(409, 'not_enough_puzzles', 'Not enough puzzles in that rating range. Widen it or use fewer puzzles.');
     }
     const puzzles = picked.map(({ id, fen, moves, rating }) => ({ id, fen, moves, rating }));
 

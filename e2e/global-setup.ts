@@ -11,8 +11,10 @@ export default async function globalSetup() {
   const { puzzles }: { puzzles: PuzzleData[] } = JSON.parse(
     readFileSync(new URL('../test/fixtures/puzzles.json', import.meta.url), 'utf8'),
   );
+  // Three copies so a narrowed rating range still has enough puzzles for a full storm.
+  const rows = [0, 1, 2].flatMap((copy) => puzzles.map((p) => ({ ...p, id: `${p.id}-${copy}` })));
   await db.batch(
-    puzzles.map((p, i) => ({
+    rows.map((p, i) => ({
       sql: `INSERT INTO puzzles (id, fen, moves, rating, rating_deviation, popularity, nb_plays, themes, rand)
             VALUES (?, ?, ?, ?, 80, 90, 1000, '', ?)`,
       args: [p.id, p.fen, p.moves.join(' '), p.rating, i * 1000],

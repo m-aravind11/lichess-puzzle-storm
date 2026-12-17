@@ -6,79 +6,145 @@
     <title>Puzzle Storm admin</title>
   </head>
   <body class="admin">
-    <header class="admin-bar">
-      <h1>Puzzle Storm admin</h1>
-      <div id="bar-actions" hidden>
-        <button id="migrate" type="button">Run migrations</button>
-        <button id="lock" type="button">Lock</button>
-      </div>
-    </header>
+    <div id="unlock-view" class="center" hidden>
+      <form id="unlock" class="unlock-card">
+        <div class="mark" aria-hidden="true">♞</div>
+        <h1>Puzzle Storm admin</h1>
+        <input id="secret" type="password" placeholder="Admin secret" autocomplete="current-password" required />
+        <button type="submit" class="btn primary block">Unlock</button>
+      </form>
+    </div>
 
-    <form id="unlock" class="admin-card unlock" hidden>
-      <label for="secret">Admin secret</label>
-      <input id="secret" type="password" autocomplete="current-password" required />
-      <button type="submit" class="primary">Unlock</button>
-    </form>
+    <div id="app" hidden>
+      <header class="topbar">
+        <a class="brand" href="/admin"><span aria-hidden="true">♞</span> Puzzle Storm</a>
+        <nav>
+          <button id="migrate" type="button" class="btn ghost small">Run migrations</button>
+          <button id="lock" type="button" class="btn ghost small">Lock</button>
+        </nav>
+      </header>
 
-    <main id="app" hidden>
-      <section class="admin-card">
-        <h2>New storm</h2>
-        <form id="create" class="create">
-          <label>Name <input name="name" placeholder="Puzzle Storm" maxlength="60" /></label>
-          <fieldset>
-            <legend>Start</legend>
-            <label class="inline"><input type="radio" name="mode" value="manual" checked /> When I press Start</label>
-            <label class="inline"><input type="radio" name="mode" value="scheduled" /> At</label>
-            <input name="startsAt" type="datetime-local" disabled />
-          </fieldset>
-          <label>Puzzles <input name="count" type="number" min="1" max="500" value="150" /></label>
-          <label>Min rating <input name="minRating" type="number" min="400" max="3200" step="50" value="700" /></label>
-          <label>Max rating <input name="maxRating" type="number" min="400" max="3200" step="50" value="2400" /></label>
-          <label>Clock (m:ss) <input name="clock" value="5:00" pattern="\d{1,2}(:[0-5]\d)?" title="Minutes, or m:ss — 0:30 to 60:00" required /></label>
-          <label>Join window (s) <input name="joinWindowSec" type="number" min="0" max="3600" value="60" /></label>
-          <button type="submit" class="primary">Create storm</button>
-        </form>
+      <section id="list-view" hidden>
+        <div class="view-head">
+          <h1>Storms</h1>
+          <button id="new-storm" type="button" class="btn primary">New storm</button>
+        </div>
+        <div id="storms-loading" class="empty"><span class="spinner"></span></div>
+        <div id="no-storms" class="empty" hidden>
+          <p>No storms yet.</p>
+          <button id="new-storm-empty" type="button" class="btn primary">Create your first storm</button>
+        </div>
+        <div id="storms" class="storm-list"></div>
       </section>
 
-      <section class="admin-card">
-        <h2>Storms</h2>
-        <table class="grid">
-          <thead>
-            <tr><th>Storm</th><th>Status</th><th class="num">Players</th><th></th></tr>
-          </thead>
-          <tbody id="storms"></tbody>
-        </table>
-        <p id="no-storms" class="muted" hidden>No storms yet.</p>
-      </section>
+      <section id="detail-view" hidden>
+        <button id="back" type="button" class="btn ghost small back">← All storms</button>
 
-      <section id="detail" class="admin-card" hidden>
         <div class="detail-head">
           <div>
-            <h2 id="detail-name"></h2>
-            <p id="detail-status" class="muted"></p>
+            <h1 id="detail-name"></h1>
+            <div class="detail-meta">
+              <span id="detail-pill" class="pill"></span>
+              <span id="detail-meta" class="muted"></span>
+            </div>
           </div>
-          <div class="detail-actions">
-            <button id="copy" type="button">Copy link</button>
-            <a id="open" class="button" target="_blank" rel="noopener">Open</a>
-            <span id="start-group">
-              <input id="countdown" type="number" min="0" max="600" value="10" aria-label="Countdown seconds" />
-              <button id="start" type="button" class="primary">Start</button>
-            </span>
-            <button id="delete" type="button" class="danger">Delete</button>
+          <div id="start-group" class="start-group">
+            <select id="countdown" aria-label="Countdown">
+              <option value="0">Now</option>
+              <option value="5">In 5 seconds</option>
+              <option value="10" selected>In 10 seconds</option>
+              <option value="30">In 30 seconds</option>
+            </select>
+            <button id="start" type="button" class="btn primary">Start storm</button>
           </div>
         </div>
-        <table class="grid">
-          <thead>
-            <tr>
-              <th class="num">#</th><th>Player</th><th class="num">Solved</th><th class="num">Mistakes</th>
-              <th class="num">Skipped</th><th class="num">Best</th><th>State</th><th></th>
-            </tr>
-          </thead>
-          <tbody id="players"></tbody>
-        </table>
-        <p id="no-players" class="muted" hidden>Nobody has joined yet.</p>
+
+        <div class="share">
+          <input id="share-url" readonly aria-label="Storm link" />
+          <button id="copy" type="button" class="btn">Copy link</button>
+          <a id="open" class="btn" target="_blank" rel="noopener">Open</a>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Leaderboard</h2>
+            <span id="player-count" class="muted"></span>
+          </div>
+          <table class="grid">
+            <thead>
+              <tr>
+                <th class="num">#</th><th>Player</th><th class="num">Solved</th><th class="num">Mistakes</th>
+                <th class="num">Skipped</th><th class="num">Best</th><th>Status</th><th></th>
+              </tr>
+            </thead>
+            <tbody id="players"></tbody>
+          </table>
+          <p id="no-players" class="empty-inline" hidden>Nobody has joined yet. Share the link above.</p>
+        </div>
+
+        <div class="danger-zone">
+          <button id="delete" type="button" class="btn danger">Delete storm</button>
+        </div>
       </section>
-    </main>
+    </div>
+
+    <dialog id="create-dialog">
+      <form id="create">
+        <h2>New storm</h2>
+
+        <label class="field">
+          <span>Name</span>
+          <input name="name" placeholder="Puzzle Storm" maxlength="60" />
+        </label>
+
+        <div class="field">
+          <span>Clock</span>
+          <div class="segmented">
+            <label><input type="radio" name="clock" value="30" /><span>30s</span></label>
+            <label><input type="radio" name="clock" value="60" /><span>1 min</span></label>
+            <label><input type="radio" name="clock" value="120" /><span>2 min</span></label>
+            <label><input type="radio" name="clock" value="180" /><span>3 min</span></label>
+            <label><input type="radio" name="clock" value="300" checked /><span>5 min</span></label>
+            <label><input type="radio" name="clock" value="custom" /><span>Custom</span></label>
+          </div>
+          <input name="customClock" placeholder="m:ss, e.g. 1:30" pattern="\d{1,2}(:[0-5]\d)?" hidden />
+        </div>
+
+        <div class="field">
+          <span>Start</span>
+          <div class="segmented">
+            <label><input type="radio" name="mode" value="manual" checked /><span>When I press Start</span></label>
+            <label><input type="radio" name="mode" value="scheduled" /><span>At a set time</span></label>
+          </div>
+          <input name="startsAt" type="datetime-local" hidden />
+        </div>
+
+        <details class="advanced">
+          <summary>More options</summary>
+          <div class="advanced-body">
+            <div class="field">
+              <span>Puzzle ratings</span>
+              <div class="range">
+                <input name="minRating" type="number" min="400" max="3200" step="50" value="700" aria-label="Easiest rating" />
+                <span class="muted">to</span>
+                <input name="maxRating" type="number" min="400" max="3200" step="50" value="2400" aria-label="Hardest rating" />
+              </div>
+              <small class="hint">Puzzles start near the low end and climb towards the high end.</small>
+            </div>
+            <label class="field">
+              <span>Late join window (seconds)</span>
+              <input name="joinWindowSec" type="number" min="0" max="3600" value="60" />
+              <small class="hint">How long after the start people can still join and get a full clock.</small>
+            </label>
+          </div>
+        </details>
+
+        <div class="dialog-actions">
+          <button id="cancel-create" type="button" class="btn ghost">Cancel</button>
+          <button id="create-submit" type="submit" class="btn primary">Create storm</button>
+        </div>
+      </form>
+    </dialog>
 
     <div id="toast" class="toast" role="status" hidden></div>
 
