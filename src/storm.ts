@@ -1,6 +1,8 @@
-import { play, type Stats } from './game';
+import { play, warmUp, type Outcome, type Stats } from './game';
 import type { PuzzleData } from './puzzle';
+import { sound } from './sound';
 import { visibleRanks } from './standings';
+import { WARMUP } from './warmup';
 
 type Phase = 'waiting' | 'countdown' | 'live' | 'over';
 
@@ -49,11 +51,13 @@ class ApiError extends Error {
 }
 
 const POLL_MS = 2000;
+const COUNTDOWN_MS = 5000;
 const NO_INVITE = 'To join, click Join on the storm post in Slack.';
 
 const $ = (id: string) => document.getElementById(id)!;
 const ui = {
-  lobby: $('lobby'),
+  countdown: $('countdown'),
+  warmupNote: $('warmup-note'),
   title: $('storm-name'),
   meta: $('storm-meta'),
   status: $('storm-status'),
@@ -66,6 +70,7 @@ const ui = {
 export async function runStorm(code: string) {
   const base = `/api/storms/${code}`;
   const sessionKey = `storm:${code}`;
+  const outcomesKey = `storm:${code}:outcomes`;
   const invite = new URLSearchParams(location.search).get('invite');
   // Keep the personal link out of the address bar, history and screenshots.
   if (invite) history.replaceState(null, '', location.pathname);
@@ -89,7 +94,6 @@ export async function runStorm(code: string) {
     return data as T;
   }
 
-  ui.lobby.hidden = false;
   let storm: StormInfo;
   try {
     storm = await api<StormInfo>('GET', base);
@@ -129,6 +133,38 @@ export async function runStorm(code: string) {
   function forget() {
     session = null;
     localStorage.removeItem(sessionKey);
+    localStorage.removeItem(outcomesKey);
+  }
+
+  const outcomes: Outcome[] = JSON.parse(localStorage.getItem(outcomesKey) ?? '[]');
+  function saveOutcome(index: number, outcome: Outcome) {
+    outcomes[index] = outcome;
+    localStorage.setItem(outcomesKey, JSON.stringify(outcomes));
+  }
+
+  let countdownShown = 0;
+  function popCountdown(text: string) {
+    ui.countdown.textContent = text;
+    ui.countdown.hidden = false;
+    ui.countdown.classList.remove('pop');
+    void ui.countdown.offsetWidth;
+    ui.countdown.classList.add('pop');
+  }
+
+  function renderCountdown() {
+    if (playing || lockedOut || !session || startsAt === null || phase === 'over') return;
+    const ms = startsAt - serverNow();
+    if (ms > COUNTDOWN_MS) return;
+    const next = ms > 0 ? Math.ceil(ms / 1000) : countdownShown > 0 ? -1 : 0;
+    if (next === countdownShown || next === 0) return;
+    countdownShown = next;
+    popCountdown(next > 0 ? String(next) : 'Go');
+    if (next > 0) sound.tick();
+    else sound.go();
+  }
+
+  function hideCountdown(delayMs = 0) {
+    setTimeout(() => (ui.countdown.hidden = true), delayMs);
   }
 
   function renderStatus() {
@@ -222,13 +258,16 @@ export async function runStorm(code: string) {
       offset = started.now - Date.now();
       const r = started.run;
       const stats: Stats = { solved: r.solved, mistakes: r.mistakes, skipped: r.skipped, best: r.bestRating };
-      ui.lobby.hidden = true;
       ui.standings.hidden = false;
+      hideCountdown(600);
       play(
         puzzles,
-        { index: r.nextIndex, stats, durationMs: storm.durationSec * 1000, elapsedMs: serverNow() - r.startedAt! },
+        { index: r.nextIndex, stats, outcomes, durationMs: storm.durationSec * 1000, elapsedMs: serverNow() - r.startedAt! },
         {
-          onPuzzleDone: report,
+          onPuzzleDone: (index, moves, outcome) => {
+            saveOutcome(index, outcome);
+            report(index, moves, outcome.result);
+          },
           onEnd: () => {
             ui.resultsExtra.hidden = false;
             renderPlayers(ui.resultsExtra, true);
@@ -240,6 +279,7 @@ export async function runStorm(code: string) {
       ui.status.textContent = e instanceof ApiError ? e.message : 'Could not start, retrying…';
       if (e instanceof ApiError && e.code === 'too_late') {
         lockedOut = true;
+        hideCountdown();
         return;
       }
       setTimeout(begin, POLL_MS);
@@ -249,18 +289,24 @@ export async function runStorm(code: string) {
   // A finished run reopened after its clock: show results instead of an empty board.
   if (run?.startedAt && serverNow() - run.startedAt >= storm.durationSec * 1000) {
     playing = true;
-    ui.lobby.hidden = true;
     ui.standings.hidden = false;
-    play([], {
+    const puzzles = await api<PuzzleData[]>('GET', `${base}/puzzles`).catch(() => []);
+    play(puzzles, {
       index: run.nextIndex,
       stats: { solved: run.solved, mistakes: run.mistakes, skipped: run.skipped, best: run.bestRating },
+      outcomes,
       durationMs: storm.durationSec * 1000,
+      elapsedMs: storm.durationSec * 1000,
     }, { onEnd: () => (ui.resultsExtra.hidden = false) });
+  } else if (session && phase !== 'over' && (startsAt === null || startsAt > serverNow())) {
+    warmUp(WARMUP);
+    ui.warmupNote.hidden = false;
   }
 
   poll();
   (function tick() {
     renderStatus();
+    renderCountdown();
     if (!playing && !lockedOut && session && startsAt !== null && serverNow() >= startsAt && phase !== 'over') begin();
     setTimeout(tick, 250);
   })();

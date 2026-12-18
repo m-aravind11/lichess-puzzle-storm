@@ -10,27 +10,58 @@
     <main class="storm">
       <div class="board-wrap">
         <div id="board"></div>
+        <div id="countdown" class="countdown" hidden></div>
       </div>
 
-      <aside class="panel">
-        <div id="clock" class="clock"></div>
+      <aside id="panel" class="panel" data-view="lobby">
+        <button id="sound" class="sound" type="button" aria-label="Sound">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 9v6h4l5 4V5L8 9H4z" />
+            <path class="wave" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" />
+            <path class="cross" d="M16 9l6 6M22 9l-6 6" />
+          </svg>
+        </button>
 
-        <div class="score">
+        <section id="lobby" class="lobby">
+          <h2 id="storm-name">Puzzle Storm</h2>
+          <p id="storm-meta" class="meta"></p>
+          <p id="storm-status" class="status">Loading…</p>
+          <p id="warmup-note" class="warmup-note" hidden>
+            <strong>Warm-up board.</strong> Get a feel for moving pieces while you wait. Drag or click to
+            move. Nothing here counts.
+          </p>
+          <ol id="lobby-players" class="players"></ol>
+        </section>
+
+        <div id="clock" class="clock in-run"></div>
+
+        <div class="score in-run">
           <span id="solved">0</span>
           <label>solved</label>
         </div>
 
         <div id="turn" class="turn"></div>
 
-        <dl class="stats">
+        <dl class="stats in-run">
           <dt>Puzzle rating</dt><dd id="rating">–</dd>
           <dt>Mistakes</dt><dd id="mistakes">0</dd>
           <dt>Skipped</dt><dd id="skipped">0</dd>
         </dl>
 
-        <button id="skip" class="skip" type="button">Skip puzzle</button>
+        <button id="skip" class="skip in-run" type="button">Skip puzzle</button>
 
-        <section id="standings" class="standings" hidden>
+        <section id="review" class="review">
+          <h3 id="review-title"></h3>
+          <ol id="review-moves" class="moves"></ol>
+          <div class="review-nav">
+            <button id="review-prev" type="button" aria-label="Previous move">‹</button>
+            <button id="review-next" type="button" aria-label="Next move">›</button>
+          </div>
+          <a id="review-link" target="_blank" rel="noopener">Open on Lichess ↗</a>
+          <button id="review-back" type="button">Back to results</button>
+        </section>
+
+        <section id="standings" class="standings in-run" hidden>
           <h3>Leaderboard</h3>
           <ol id="standings-list" class="players"></ol>
         </section>
@@ -41,16 +72,11 @@
       <div class="card">
         <h2>Time's up</h2>
         <div id="results-body"></div>
+        <section id="results-puzzles" class="puzzle-list" hidden>
+          <h3>Puzzles · tap one to see its solution</h3>
+          <div id="results-puzzle-list"></div>
+        </section>
         <ol id="results-extra" class="players" hidden></ol>
-      </div>
-    </div>
-
-    <div id="lobby" class="results" hidden>
-      <div class="card">
-        <h2 id="storm-name">Puzzle Storm</h2>
-        <p id="storm-meta" class="meta"></p>
-        <p id="storm-status" class="status">Loading…</p>
-        <ol id="lobby-players" class="players"></ol>
       </div>
     </div>
 
