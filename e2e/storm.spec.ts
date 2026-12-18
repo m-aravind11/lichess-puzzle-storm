@@ -63,10 +63,10 @@ test('admin creates a storm, players join, play live, and resume after reload', 
   await admin.click('#create-submit', { clickCount: 2 });
   await expect(admin.locator('#detail-view')).toBeVisible();
   const list = await admin.request.get('/admin/storms', { headers: { authorization: `Bearer ${E2E_SECRET}` } });
-  expect(await list.json(), 'double-click creates one storm').toHaveLength(1);
+  const storms = await list.json();
+  expect(storms, 'double-click creates one storm').toHaveLength(1);
+  const { code, url } = storms[0];
   await expect(admin.locator('#detail-pill')).toHaveText('Not started');
-  const url = await admin.locator('#share-url').inputValue();
-  const code = url.split('/s/')[1];
 
   const alice = await joinAs(browser, admin, code, 'Alice');
   const bob = await joinAs(browser, admin, code, 'Bob');

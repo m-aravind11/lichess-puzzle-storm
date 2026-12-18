@@ -28,6 +28,7 @@ interface Standing {
 const STORAGE_KEY = 'storm:admin-secret';
 const LIST_POLL_MS = 5000;
 const BOARD_POLL_MS = 2000;
+const HOUR_MS = 3_600_000;
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const ui = {
@@ -42,15 +43,16 @@ const ui = {
   detailView: $('detail-view'),
   detailName: $('detail-name'),
   detailPill: $('detail-pill'),
+  back: $<HTMLAnchorElement>('back'),
+  menu: $<HTMLDetailsElement>('menu'),
   detailMeta: $('detail-meta'),
   startGroup: $('start-group'),
   countdown: $<HTMLSelectElement>('countdown'),
   start: $<HTMLButtonElement>('start'),
-  shareUrl: $<HTMLInputElement>('share-url'),
   postSlack: $<HTMLButtonElement>('post-slack'),
-  open: $<HTMLAnchorElement>('open'),
+  postResults: $<HTMLButtonElement>('post-results'),
+  downloadCsv: $<HTMLButtonElement>('download-csv'),
   players: $('players'),
-  playerCount: $('player-count'),
   noPlayers: $('no-players'),
   dialog: $<HTMLDialogElement>('create-dialog'),
   create: $<HTMLFormElement>('create'),
@@ -61,9 +63,11 @@ const ui = {
 let secret = sessionStorage.getItem(STORAGE_KEY);
 let storms: Storm[] | null = null;
 let selected: string | null = new URLSearchParams(location.search).get('storm');
+let standings: Standing[] = [];
 let offset = 0;
 let listTimer: ReturnType<typeof setTimeout> | undefined;
 let boardTimer: ReturnType<typeof setTimeout> | undefined;
+let listRows: { storm: Storm; pill: HTMLElement; when: HTMLElement }[] = [];
 
 const serverNow = () => Date.now() + offset;
 const current = () => storms?.find((s) => s.code === selected);
@@ -105,7 +109,7 @@ async function api<T>(method: string, path: string, body?: unknown): Promise<T> 
 /** Disables the button with a spinner until the action settles, so it can't fire twice. */
 async function busy(button: HTMLButtonElement, label: string, action: () => Promise<unknown>) {
   if (button.disabled) return;
-  const original = button.textContent;
+  const original = [...button.childNodes];
   button.disabled = true;
   button.replaceChildren(el('span', { className: 'spinner' }), label);
   try {
@@ -114,7 +118,7 @@ async function busy(button: HTMLButtonElement, label: string, action: () => Prom
     toast(errorText(e), true);
   } finally {
     button.disabled = false;
-    button.textContent = original;
+    button.replaceChildren(...original);
   }
 }
 
@@ -137,6 +141,17 @@ function clockText(ms: number) {
 }
 
 const durationText = (sec: number) => (sec % 60 ? clockText(sec * 1000) : `${sec / 60} min`);
+const endsAt = (s: Storm) => s.startsAt! + (s.joinWindowSec + s.durationSec) * 1000;
+
+function dayText(ms: number) {
+  const day = new Date(ms).toDateString();
+  if (day === new Date(serverNow()).toDateString()) return 'Today';
+  if (day === new Date(serverNow() + 24 * HOUR_MS).toDateString()) return 'Tomorrow';
+  return new Date(ms).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+}
+
+const timeOfDay = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const whenText = (ms: number) => `${dayText(ms)}, ${timeOfDay(ms)}`;
 
 function livePhase(s: Storm): Phase {
   const t = serverNow();
@@ -149,8 +164,10 @@ function pillText(s: Storm) {
   switch (livePhase(s)) {
     case 'waiting':
       return 'Not started';
-    case 'countdown':
-      return `Starts in ${clockText(s.startsAt! - serverNow())}`;
+    case 'countdown': {
+      const left = s.startsAt! - serverNow();
+      return left < HOUR_MS ? `Starts in ${clockText(left)}` : 'Scheduled';
+    }
     case 'live':
       return 'Live';
     case 'over':
@@ -158,65 +175,108 @@ function pillText(s: Storm) {
   }
 }
 
-function detailText(s: Storm) {
-  const t = serverNow();
-  const clock = `${durationText(s.durationSec)} clock`;
-  if (s.startsAt === null) return `${clock} · starts when you press Start`;
-  if (t < s.startsAt)
-    return `${clock} · ${new Date(s.startsAt).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}`;
-  const joinLeft = s.startsAt + s.joinWindowSec * 1000 - t;
-  if (joinLeft > 0) return `${clock} · late joins close in ${clockText(joinLeft)}`;
-  const end = s.startsAt + (s.joinWindowSec + s.durationSec) * 1000;
-  if (t < end) return `${clock} · last runs end in ${clockText(end - t)}`;
-  return `${clock} · ${new Date(s.startsAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`;
+function pill(node: HTMLElement, s: Storm) {
+  node.className = `status phase-${livePhase(s)}`;
+  node.textContent = pillText(s);
+}
+
+function rowWhen(s: Storm) {
+  switch (livePhase(s)) {
+    case 'waiting':
+      return 'Starts when you press Start';
+    case 'countdown':
+      return `Starts ${whenText(s.startsAt!)}`;
+    case 'live':
+      return `Started ${timeOfDay(s.startsAt!)}`;
+    case 'over':
+      return whenText(s.startsAt!);
+  }
 }
 
 const canStart = (s: Storm) => s.startsAt === null || serverNow() < s.startsAt;
 
-function pill(node: HTMLElement, s: Storm) {
-  node.className = `pill phase-${livePhase(s)}`;
-  node.textContent = pillText(s);
+function stormRow(s: Storm) {
+  const status = el('span');
+  pill(status, s);
+  const when = el('span', { textContent: rowWhen(s) });
+  const row = el(
+    'a',
+    { className: `storm-row phase-${livePhase(s)}`, href: `?storm=${s.code}` },
+    el(
+      'div',
+      { className: 'storm-main' },
+      el('span', { className: 'storm-name', textContent: s.name }),
+      el('span', { className: 'storm-sub' }, `${durationText(s.durationSec)} clock · `, when),
+    ),
+    el('span', { className: 'storm-players', textContent: plural(s.players, 'player') }),
+    status,
+  );
+  row.addEventListener('click', (ev) => {
+    if (ev.metaKey || ev.ctrlKey || ev.shiftKey) return;
+    ev.preventDefault();
+    select(s.code);
+  });
+  listRows.push({ storm: s, pill: status, when });
+  return row;
 }
 
 function renderList() {
   ui.stormsLoading.hidden = storms !== null;
   ui.noStorms.hidden = storms === null || storms.length > 0;
-  ui.storms.replaceChildren(
-    ...(storms ?? []).map((s) => {
-      const status = el('span');
-      pill(status, s);
-      const row = el(
-        'a',
-        { className: `storm-row${s.phase === 'over' ? ' over' : ''}`, href: `?storm=${s.code}` },
-        el(
-          'div',
-          { className: 'storm-main' },
-          el('strong', { textContent: s.name }),
-          el('span', { className: 'muted', textContent: `${durationText(s.durationSec)} clock` }),
-        ),
-        status,
-        el('span', { className: 'storm-players muted', textContent: plural(s.players, 'player') }),
-        el('span', { className: 'chev', textContent: '›' }),
-      );
-      row.addEventListener('click', (ev) => {
-        ev.preventDefault();
-        select(s.code);
-      });
-      return row;
-    }),
-  );
+  listRows = [];
+  const active = (storms ?? []).filter((s) => livePhase(s) !== 'over');
+  const finished = (storms ?? []).filter((s) => livePhase(s) === 'over');
+  const group = (title: string, list: Storm[]) =>
+    list.length
+      ? [el('section', { className: 'storm-group' }, el('h2', { className: 'eyebrow', textContent: title }), el('div', { className: 'card storm-list' }, ...list.map(stormRow)))]
+      : [];
+  ui.storms.replaceChildren(...group('Active', active), ...group('Finished', finished));
+}
+
+function tickList() {
+  if (listRows.some(({ storm, pill }) => !pill.classList.contains(`phase-${livePhase(storm)}`))) return renderList();
+  for (const { storm, pill: node, when } of listRows) {
+    pill(node, storm);
+    when.textContent = rowWhen(storm);
+  }
+}
+
+function detailText(s: Storm) {
+  const t = serverNow();
+  const parts = [`${durationText(s.durationSec)} clock`];
+  switch (livePhase(s)) {
+    case 'waiting':
+      parts.push('starts when you press Start');
+      break;
+    case 'countdown':
+      parts.push(`starts ${whenText(s.startsAt!)}`);
+      break;
+    case 'live': {
+      const joinLeft = s.startsAt! + s.joinWindowSec * 1000 - t;
+      parts.push(joinLeft > 0 ? `late joins close in ${clockText(joinLeft)}` : `ends in ${clockText(endsAt(s) - t)}`);
+      break;
+    }
+    case 'over':
+      parts.push(`ended ${whenText(endsAt(s))}`);
+  }
+  const played = standings.filter((p) => p.state !== 'joined').length;
+  if (livePhase(s) === 'over') parts.push(`${played} played`);
+  else if (standings.length) parts.push(plural(standings.length, 'player'));
+  return parts.join(' · ');
 }
 
 function renderDetail() {
   const s = current();
   if (!s) return;
+  const over = livePhase(s) === 'over';
   ui.detailName.textContent = s.name;
   pill(ui.detailPill, s);
   ui.detailMeta.textContent = detailText(s);
-  if (ui.shareUrl.value !== s.url) ui.shareUrl.value = s.url;
-  ui.open.href = s.url;
   ui.startGroup.hidden = !canStart(s);
+  if (!ui.start.disabled) ui.start.textContent = livePhase(s) === 'countdown' ? 'Start now' : 'Start storm';
   ui.postSlack.hidden = !s.joinable;
+  ui.postResults.hidden = !over;
+  ui.downloadCsv.hidden = !over || !standings.length;
 }
 
 function renderView() {
@@ -249,21 +309,31 @@ async function loadBoard() {
     const res = await fetch(`/api/storms/${code}/leaderboard`, { headers: etag ? { 'if-none-match': etag } : {} });
     if (res.ok && code === selected) {
       etag = res.headers.get('etag');
-      renderPlayers(code, (await res.json()).players);
+      const players: Standing[] = (await res.json()).players;
+      standings = [...players.filter((p) => p.state !== 'joined'), ...players.filter((p) => p.state === 'joined')];
+      renderPlayers(code);
+      renderDetail();
     }
   } catch {}
   if (code === selected) boardTimer = setTimeout(loadBoard, BOARD_POLL_MS);
 }
 
-const STATE_LABEL = { joined: 'Waiting', playing: 'Playing', done: 'Done' };
+function stateLabel(p: Standing, over: boolean) {
+  if (p.state === 'joined') return over ? "Didn't play" : 'Waiting';
+  return p.state === 'playing' ? 'Playing' : 'Done';
+}
 
-function renderPlayers(code: string, players: Standing[]) {
-  ui.noPlayers.hidden = players.length > 0;
-  ui.players.closest('table')!.hidden = !players.length;
-  ui.playerCount.textContent = players.length ? plural(players.length, 'player') : '';
+function iconButton(label: string, icon: string, extra = '') {
+  return el('button', { type: 'button', className: `btn icon ${extra}`, title: label, ariaLabel: label, textContent: icon });
+}
+
+function renderPlayers(code: string) {
+  const over = current() ? livePhase(current()!) === 'over' : false;
+  ui.noPlayers.hidden = standings.length > 0;
+  ui.players.closest('table')!.hidden = !standings.length;
   ui.players.replaceChildren(
-    ...players.map((p, i) => {
-      const rename = el('button', { type: 'button', className: 'btn ghost small', textContent: 'Rename' });
+    ...standings.map((p, i) => {
+      const rename = iconButton(`Rename ${p.name}`, '✎');
       rename.addEventListener('click', () => {
         const name = prompt(`Rename ${p.name} to`, p.name)?.trim();
         if (name && name !== p.name)
@@ -273,7 +343,7 @@ function renderPlayers(code: string, players: Standing[]) {
             refreshBoard();
           });
       });
-      const remove = el('button', { type: 'button', className: 'btn ghost small danger-text', textContent: 'Remove' });
+      const remove = iconButton(`Remove ${p.name}`, '✕', 'danger-text');
       remove.addEventListener('click', () => {
         if (confirm(`Remove ${p.name} and their score from this storm?`))
           busy(remove, '', async () => {
@@ -284,18 +354,27 @@ function renderPlayers(code: string, players: Standing[]) {
           });
       });
       const started = p.state !== 'joined';
-      const score = (n: number) => (started ? String(n) : '–');
+      const score = (n: number) => (started ? String(n) : '');
+      const label = stateLabel(p, over);
       return el(
         'tr',
-        {},
-        el('td', { className: 'num muted', textContent: String(i + 1) }),
-        el('td', { className: 'player', textContent: p.name }),
-        el('td', { className: 'num strong', textContent: score(p.solved) }),
+        { className: started ? '' : 'idle' },
+        el('td', { className: 'num rank', textContent: started ? String(i + 1) : '' }),
+        el(
+          'td',
+          { className: 'player' },
+          el(
+            'div',
+            { className: 'player-cell' },
+            el('span', { className: `dot state-${p.state}`, title: label }),
+            el('span', { className: 'player-name', textContent: p.name }),
+            started ? '' : el('span', { className: 'idle-label', textContent: label }),
+          ),
+        ),
+        el('td', { className: 'num solved', textContent: score(p.solved) }),
         el('td', { className: 'num', textContent: score(p.mistakes) }),
-        el('td', { className: 'num', textContent: score(p.skipped) }),
-        el('td', { className: 'num', textContent: p.bestRating ? String(p.bestRating) : '–' }),
-        el('td', {}, el('span', { className: `state state-${p.state}`, textContent: STATE_LABEL[p.state] })),
-        el('td', { className: 'num row-actions' }, rename, remove),
+        el('td', { className: 'num wide', textContent: score(p.skipped) }),
+        el('td', { className: 'row-actions' }, rename, remove),
       );
     }),
   );
@@ -312,9 +391,9 @@ function select(code: string | null) {
   if (code) url.searchParams.set('storm', code);
   else url.searchParams.delete('storm');
   history.replaceState(null, '', url);
+  standings = [];
   ui.players.replaceChildren();
   ui.noPlayers.hidden = true;
-  ui.playerCount.textContent = '';
   renderView();
   refreshBoard();
   scrollTo({ top: 0 });
@@ -330,7 +409,7 @@ function unlocked() {
 
 ui.unlock.addEventListener('submit', (ev) => {
   ev.preventDefault();
-  busy(ui.unlock.querySelector('button')!, 'Unlocking…', async () => {
+  busy(ui.unlock.querySelector('button')!, 'Signing in…', async () => {
     secret = ui.secret.value;
     await api('GET', '/admin/storms');
     sessionStorage.setItem(STORAGE_KEY, secret);
@@ -338,14 +417,25 @@ ui.unlock.addEventListener('submit', (ev) => {
   });
 });
 
-$('lock').addEventListener('click', lock);
-$('back').addEventListener('click', () => select(null));
+$('lock').addEventListener('click', () => {
+  ui.menu.open = false;
+  lock();
+});
+for (const link of [ui.back, $('home')])
+  link.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    select(null);
+  });
+document.addEventListener('click', (ev) => {
+  if (ui.menu.open && !ui.menu.contains(ev.target as Node)) ui.menu.open = false;
+});
 
 const migrate = $<HTMLButtonElement>('migrate');
 migrate.addEventListener('click', () =>
   busy(migrate, 'Running…', async () => {
     const { applied } = await api<{ applied: string[] }>('POST', '/admin/migrations:run');
     toast(applied.length ? `Applied ${applied.join(', ')}` : 'Database is up to date');
+    ui.menu.open = false;
   }),
 );
 
@@ -408,27 +498,9 @@ ui.create.addEventListener('submit', (ev) => {
     ui.dialog.close();
     await loadList();
     select(storm.code);
-    const copied = await navigator.clipboard?.writeText(storm.url).then(
-      () => true,
-      () => false,
-    );
-    toast(copied ? 'Storm created, link copied' : 'Storm created');
+    toast('Storm created');
   });
 });
-
-$('copy').addEventListener('click', () => {
-  const s = current();
-  if (!s) return;
-  navigator.clipboard.writeText(s.url).then(
-    () => toast('Link copied'),
-    () => {
-      ui.shareUrl.select();
-      toast('Press ⌘C to copy', true);
-    },
-  );
-});
-
-ui.shareUrl.addEventListener('focus', () => ui.shareUrl.select());
 
 ui.postSlack.addEventListener('click', () => {
   const s = current();
@@ -437,6 +509,39 @@ ui.postSlack.addEventListener('click', () => {
     await api('POST', `/admin/storms/${s.code}:announce`);
     toast('Posted to Slack');
   });
+});
+
+ui.postResults.addEventListener('click', () => {
+  const s = current();
+  if (!s) return;
+  busy(ui.postResults, 'Posting…', async () => {
+    await api('POST', `/admin/storms/${s.code}:results`);
+    toast('Results posted to Slack');
+  });
+});
+
+function csvCell(value: string | number) {
+  let s = String(value);
+  // Spreadsheet apps run cells that start with these as formulas.
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+ui.downloadCsv.addEventListener('click', () => {
+  const s = current();
+  if (!s) return;
+  const header = ['Rank', 'Player', 'Solved', 'Mistakes', 'Skipped', 'Best rating', 'Status'];
+  const rows = standings.map((p, i) => {
+    const started = p.state !== 'joined';
+    return [started ? i + 1 : '', p.name, p.solved, p.mistakes, p.skipped, p.bestRating || '', stateLabel(p, true)];
+  });
+  const csv = [header, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n');
+  const link = el('a', {
+    href: URL.createObjectURL(new Blob([csv], { type: 'text/csv' })),
+    download: `${s.name.replace(/[^\w-]+/g, '-').replace(/^-|-$/g, '') || 'storm'}-results.csv`,
+  });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 });
 
 ui.start.addEventListener('click', () => {
@@ -464,11 +569,7 @@ deleteButton.addEventListener('click', () => {
 setInterval(() => {
   if (!storms) return;
   if (current()) renderDetail();
-  else
-    for (const [i, s] of storms.entries()) {
-      const status = ui.storms.children[i]?.children[1] as HTMLElement | undefined;
-      if (status) pill(status, s);
-    }
+  else tickList();
 }, 1000);
 
 if (secret) unlocked();

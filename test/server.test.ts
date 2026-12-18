@@ -515,9 +515,9 @@ function slackApp(reply: unknown, slack: SlackConfig | null = { token: 'xoxb-tes
     return new Response(JSON.stringify(reply));
   }) as unknown as typeof fetch;
   const app = createApp({ db, adminSecret: SECRET, inviteSecret: INVITE_SECRET, slack: slack ?? undefined, fetch: fakeFetch, now: () => clock });
-  const post = (code: string, token = SECRET) =>
-    app(new Request(`http://storm.test/admin/storms/${code}:announce`, { method: 'POST', headers: { authorization: `Bearer ${token}` } }));
-  return { sent, post };
+  const send = (action: string) => (code: string, token = SECRET) =>
+    app(new Request(`http://storm.test/admin/storms/${code}:${action}`, { method: 'POST', headers: { authorization: `Bearer ${token}` } }));
+  return { sent, post: send('announce'), results: send('results') };
 }
 
 test('admin posts a storm to Slack with a Join button', async () => {
@@ -557,4 +557,52 @@ test('posting to Slack reports failures and refuses closed storms', async () => 
   await clockStart(storm.code);
   clock += 31_000;
   assert.equal((await slackApp({ ok: true }).post(storm.code)).status, 409);
+});
+
+test('admin posts final standings to Slack once the storm is over', async () => {
+  const storm = await createStorm({ name: 'Recap' });
+  const alice = await joinAs(storm.code, 'Alice');
+  const bob = await joinAs(storm.code, 'B<b>');
+  await joinAs(storm.code, 'Carol');
+  const { sent, results } = slackApp({ ok: true, channel: 'C123', ts: '3.4' });
+
+  assert.equal((await results(storm.code)).status, 409);
+  await clockStart(storm.code);
+  const puzzles = (await call('GET', `/api/storms/${storm.code}/puzzles`)).body as PuzzleData[];
+  for (const p of [alice, bob]) await call('POST', `/api/storms/${storm.code}/run:start`, { token: p.token });
+  const progress = (token: string, body: unknown) => call('POST', `/api/storms/${storm.code}/run:progress`, { token, body });
+  await progress(alice.token, { index: 0, moves: playerMoves(puzzles[0]), result: 'solved' });
+  await progress(bob.token, { index: 0, moves: [], result: 'skipped' });
+
+  const early = await results(storm.code);
+  assert.equal(early.status, 409);
+  assert.equal((await early.json()).error, 'not_over');
+
+  clock += (30 + 300) * 1000 + 15_001;
+  assert.equal((await results(storm.code, 'wrong')).status, 401);
+  const res = await results(storm.code);
+  assert.equal(res.status, 200);
+  assert.equal(sent.length, 1);
+  const msg = JSON.parse(String(sent[0].init.body));
+  assert.equal(msg.channel, 'C123');
+  assert.equal(msg.blocks[0].text.text, '🏁 Recap: results');
+  assert.match(msg.text, /Alice wins with 1 solved/);
+  const lines = msg.blocks[1].text.text.split('\n');
+  assert.deepEqual(lines, [
+    ':first_place_medal: *Alice*  1 solved · 0 mistakes',
+    ':second_place_medal: *B&lt;b&gt;*  0 solved · 0 mistakes',
+  ]);
+  assert.match(msg.blocks[2].elements[0].text, /^2 played · /);
+
+  assert.equal((await slackApp({ ok: true }, null).results(storm.code)).status, 503);
+});
+
+test('results need at least one player who started', async () => {
+  const storm = await createStorm();
+  await joinAs(storm.code, 'Idle');
+  await clockStart(storm.code);
+  clock += (30 + 300) * 1000 + 15_001;
+  const res = await slackApp({ ok: true }).results(storm.code);
+  assert.equal(res.status, 409);
+  assert.equal((await res.json()).error, 'no_results');
 });
