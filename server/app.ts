@@ -172,6 +172,31 @@ function announcement(s: Storm, channel: string) {
   };
 }
 
+const MEDALS = [':first_place_medal:', ':second_place_medal:', ':third_place_medal:'];
+const RESULTS_SHOWN = 10;
+
+function resultsMessage(s: Storm, ranked: Player[], channel: string) {
+  const lines = ranked.slice(0, RESULTS_SHOWN).map((p, i) => {
+    const place = MEDALS[i] ?? `*${i + 1}.*`;
+    const mistakes = `${p.mistakes} mistake${p.mistakes === 1 ? '' : 's'}`;
+    return `${place} *${mrkdwn(p.name)}*  ${p.solved} solved · ${mistakes}`;
+  });
+  const more = ranked.length > RESULTS_SHOWN ? ` · top ${RESULTS_SHOWN} shown` : '';
+  const winner = ranked[0];
+  return {
+    channel,
+    text: `Puzzle Storm results: ${mrkdwn(s.name)}. ${mrkdwn(winner.name)} wins with ${winner.solved} solved.`,
+    blocks: [
+      { type: 'header', text: { type: 'plain_text', text: `🏁 ${s.name}: results`, emoji: true } },
+      { type: 'section', text: { type: 'mrkdwn', text: lines.join('\n') } },
+      {
+        type: 'context',
+        elements: [{ type: 'mrkdwn', text: `${ranked.length} played${more} · Most solved, then fewest mistakes` }],
+      },
+    ],
+  };
+}
+
 const isConstraintError = (e: unknown) => String((e as { code?: unknown })?.code ?? '').startsWith('SQLITE_CONSTRAINT');
 
 export function createApp({ db, adminSecret, inviteSecret, slack, fetch: fetchImpl = fetch, now = Date.now }: AppOptions) {
@@ -375,14 +400,35 @@ export function createApp({ db, adminSecret, inviteSecret, slack, fetch: fetchIm
     return json({ url: `${url.origin}/s/${code}?invite=${token}`, expiresAt: expiresAt * 1000 }, 201);
   }
 
-  async function announce(code: string) {
+  function requireSlack(): SlackConfig {
     if (!slack) throw new HttpError(503, 'slack_disabled', 'SLACK_BOT_TOKEN and SLACK_CHANNEL_ID are not set');
+    return slack;
+  }
+
+  async function announce(code: string) {
+    const config = requireSlack();
     const storm = await getStorm(code);
     if (!joinable(storm)) throw new HttpError(409, 'join_closed', 'Joining has closed for this storm');
+    return postToSlack(config, announcement(storm, config.channel));
+  }
+
+  async function postResults(code: string) {
+    const config = requireSlack();
+    const storm = await getStorm(code);
+    if (phase(storm) !== 'over') throw new HttpError(409, 'not_over', 'Results can be posted once the storm is over');
+    const { rows } = await db.execute({
+      sql: `SELECT ${PLAYER_COLUMNS} FROM players WHERE storm_code = ? AND started_at IS NOT NULL`,
+      args: [code],
+    });
+    if (!rows.length) throw new HttpError(409, 'no_results', 'Nobody played this storm');
+    return postToSlack(config, resultsMessage(storm, rows.map(toPlayer).sort(compareRuns), config.channel));
+  }
+
+  async function postToSlack(config: SlackConfig, message: unknown) {
     const res = await fetchImpl('https://slack.com/api/chat.postMessage', {
       method: 'POST',
-      headers: { authorization: `Bearer ${slack.token}`, 'content-type': 'application/json; charset=utf-8' },
-      body: JSON.stringify(announcement(storm, slack.channel)),
+      headers: { authorization: `Bearer ${config.token}`, 'content-type': 'application/json; charset=utf-8' },
+      body: JSON.stringify(message),
     });
     const data = await res.json().catch(() => null);
     if (!data?.ok) {
@@ -541,6 +587,7 @@ export function createApp({ db, adminSecret, inviteSecret, slack, fetch: fetchIm
     ['DELETE', new RegExp(`^/admin/storms/${C}$`), true, (_r, _u, code) => deleteStorm(code)],
     ['POST', new RegExp(`^/admin/storms/${C}/invites$`), true, createInvite],
     ['POST', new RegExp(`^/admin/storms/${C}:announce$`), true, (_r, _u, code) => announce(code)],
+    ['POST', new RegExp(`^/admin/storms/${C}:results$`), true, (_r, _u, code) => postResults(code)],
     ['PUT', new RegExp(`^/admin/storms/${C}/players/([\\w-]+)$`), true, (r, _u, code, id) => renamePlayer(r, code, id)],
     ['DELETE', new RegExp(`^/admin/storms/${C}/players/([\\w-]+)$`), true, (_r, _u, code, id) => deletePlayer(code, id)],
     ['GET', new RegExp(`^/api/storms/${C}$`), false, async (_r, url, code) => json(stormView(await getStorm(code), url))],

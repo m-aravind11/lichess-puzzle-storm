@@ -4,89 +4,95 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Puzzle Storm admin</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   </head>
   <body class="admin">
     <div id="unlock-view" class="center" hidden>
-      <form id="unlock" class="unlock-card">
-        <div class="mark" aria-hidden="true">♞</div>
+      <form id="unlock" class="card unlock">
+        <img class="unlock-icon" src="/favicon.svg" alt="" />
         <h1>Puzzle Storm admin</h1>
-        <input id="secret" type="password" placeholder="Admin secret" autocomplete="current-password" required />
-        <button type="submit" class="btn primary block">Unlock</button>
+        <p>Enter the admin secret to continue. It's kept only for this browser tab.</p>
+        <div class="row">
+          <input id="secret" type="password" placeholder="Admin secret" autocomplete="current-password" required />
+          <button type="submit" class="btn primary">Sign in</button>
+        </div>
       </form>
     </div>
 
     <div id="app" hidden>
       <header class="topbar">
-        <a class="brand" href="/admin"><span aria-hidden="true">♞</span> Puzzle Storm</a>
-        <nav>
-          <button id="migrate" type="button" class="btn ghost small">Run migrations</button>
-          <button id="lock" type="button" class="btn ghost small">Lock</button>
-        </nav>
+        <div class="topbar-inner">
+          <a id="home" class="brand" href="/admin"><img class="brand-icon" src="/favicon.svg" alt="" /><span>Puzzle Storm</span></a>
+          <details id="menu" class="menu">
+            <summary class="nav-link">Admin <span class="caret" aria-hidden="true"></span></summary>
+            <div class="menu-list card">
+              <button id="migrate" type="button">Run database migrations</button>
+              <button id="lock" type="button">Sign out</button>
+            </div>
+          </details>
+        </div>
       </header>
 
-      <section id="list-view" hidden>
-        <div class="view-head">
-          <h1>Storms</h1>
-          <button id="new-storm" type="button" class="btn primary">New storm</button>
-        </div>
-        <div id="storms-loading" class="empty"><span class="spinner"></span></div>
-        <div id="no-storms" class="empty" hidden>
-          <p>No storms yet.</p>
-          <button id="new-storm-empty" type="button" class="btn primary">Create your first storm</button>
-        </div>
-        <div id="storms" class="storm-list"></div>
-      </section>
+      <main>
+        <section id="list-view" hidden>
+          <div class="page-head">
+            <h1>Storms</h1>
+            <button id="new-storm" type="button" class="btn primary">New storm</button>
+          </div>
+          <div id="storms-loading" class="empty"><span class="spinner"></span></div>
+          <div id="no-storms" class="card empty" hidden>
+            <p class="strong">No storms yet</p>
+            <p class="muted">Everyone races through the same puzzles against the clock.</p>
+            <button id="new-storm-empty" type="button" class="btn">Create a storm</button>
+          </div>
+          <div id="storms"></div>
+        </section>
 
-      <section id="detail-view" hidden>
-        <button id="back" type="button" class="btn ghost small back">← All storms</button>
-
-        <div class="detail-head">
-          <div>
-            <h1 id="detail-name"></h1>
-            <div class="detail-meta">
-              <span id="detail-pill" class="pill"></span>
-              <span id="detail-meta" class="muted"></span>
+        <section id="detail-view" hidden>
+          <a id="back" class="back" href="/admin">← Storms</a>
+          <div class="page-head">
+            <div class="title-block">
+              <div class="title-row">
+                <h1 id="detail-name"></h1>
+                <span id="detail-pill" class="status"></span>
+              </div>
+              <p id="detail-meta" class="sub"></p>
+            </div>
+            <div class="actions">
+              <button id="post-slack" type="button" class="btn">Post to Slack</button>
+              <div id="start-group" class="start-group">
+                <select id="countdown" aria-label="Countdown">
+                  <option value="0">Now</option>
+                  <option value="5">In 5s</option>
+                  <option value="10" selected>In 10s</option>
+                  <option value="30">In 30s</option>
+                </select>
+                <button id="start" type="button" class="btn primary">Start storm</button>
+              </div>
+              <button id="download-csv" type="button" class="btn">Download CSV</button>
+              <button id="post-results" type="button" class="btn primary">Post results to Slack</button>
             </div>
           </div>
-          <div id="start-group" class="start-group">
-            <select id="countdown" aria-label="Countdown">
-              <option value="0">Now</option>
-              <option value="5">In 5 seconds</option>
-              <option value="10" selected>In 10 seconds</option>
-              <option value="30">In 30 seconds</option>
-            </select>
-            <button id="start" type="button" class="btn primary">Start storm</button>
+
+          <h2 class="eyebrow">Leaderboard</h2>
+          <div class="card">
+            <table class="grid">
+              <thead>
+                <tr>
+                  <th class="num">#</th><th>Player</th><th class="num">Solved</th><th class="num">Mistakes</th>
+                  <th class="num wide">Skipped</th><th><span class="sr-only">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody id="players"></tbody>
+            </table>
+            <p id="no-players" class="empty-inline" hidden>Nobody has joined yet.</p>
           </div>
-        </div>
 
-        <div class="share">
-          <input id="share-url" readonly aria-label="Storm link" />
-          <button id="copy" type="button" class="btn">Copy link</button>
-          <a id="open" class="btn" target="_blank" rel="noopener">Open</a>
-          <button id="post-slack" type="button" class="btn">Post to Slack</button>
-        </div>
-
-        <div class="panel">
-          <div class="panel-head">
-            <h2>Leaderboard</h2>
-            <span id="player-count" class="muted"></span>
+          <div class="page-foot">
+            <button id="delete" type="button" class="btn ghost small danger">Delete storm</button>
           </div>
-          <table class="grid">
-            <thead>
-              <tr>
-                <th class="num">#</th><th>Player</th><th class="num">Solved</th><th class="num">Mistakes</th>
-                <th class="num">Skipped</th><th class="num">Best</th><th>Status</th><th></th>
-              </tr>
-            </thead>
-            <tbody id="players"></tbody>
-          </table>
-          <p id="no-players" class="empty-inline" hidden>Nobody has joined yet. Share the link above.</p>
-        </div>
-
-        <div class="danger-zone">
-          <button id="delete" type="button" class="btn danger">Delete storm</button>
-        </div>
-      </section>
+        </section>
+      </main>
     </div>
 
     <dialog id="create-dialog">

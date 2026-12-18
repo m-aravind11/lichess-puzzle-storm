@@ -77,8 +77,8 @@ Deploy on Vercel with the same env vars. Run migrations after deploys that add o
 ### Admin
 
 The admin page at `/admin` asks for `ADMIN_SECRET` and covers everything below: creating and
-starting storms, posting them to Slack, live leaderboards, renaming or removing players, and
-migrations.
+starting storms, posting them to Slack, live leaderboards, renaming or removing
+players, posting results to Slack or downloading them as CSV, and migrations.
 The same actions are available as an API. All take `Authorization: Bearer $ADMIN_SECRET`.
 
 | Method | Path | Body |
@@ -88,6 +88,7 @@ The same actions are available as an API. All take `Authorization: Bearer $ADMIN
 | GET | `/admin/storms` | |
 | POST | `/admin/storms/{code}:start` | `countdownSec` (10) |
 | POST | `/admin/storms/{code}:announce` | Posts the Join message to `SLACK_CHANNEL_ID` |
+| POST | `/admin/storms/{code}:results` | Posts the podium and top 10 to `SLACK_CHANNEL_ID` once the storm is over |
 | POST | `/admin/storms/{code}/invites` | `name`. Returns a guest join link valid for 24h |
 | DELETE | `/admin/storms/{code}` | |
 | PUT | `/admin/storms/{code}/players/{id}` | `name` |
