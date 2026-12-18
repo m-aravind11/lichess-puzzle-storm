@@ -1,6 +1,7 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { E2E_SECRET } from '../playwright.config.js';
 import type { PuzzleData } from '../src/puzzle.js';
+import { WARMUP } from '../src/warmup.js';
 
 async function openAdmin(browser: Browser) {
   const page = await (await browser.newContext()).newPage();
@@ -71,6 +72,10 @@ test('admin creates a storm, players join, play live, and resume after reload', 
   const alice = await joinAs(browser, admin, code, 'Alice');
   const bob = await joinAs(browser, admin, code, 'Bob');
   await expect(alice.locator('#storm-meta')).toHaveText('1:00 on the clock');
+  await expect(alice.locator('#warmup-note')).toBeVisible();
+  await expect(alice.locator('#turn')).toHaveText('White to move');
+  await solve(alice, WARMUP[0]);
+  await expect(alice.locator('#turn'), 'solved warm-up moves on to the next').toHaveText('Black to move');
   await expect(standingNames(alice, '#lobby-players')).toHaveText(['Alice', 'Bob']);
   await expect(admin.locator('#players tr')).toHaveCount(2);
 
@@ -115,4 +120,16 @@ test('admin creates a storm, players join, play live, and resume after reload', 
   await expect(alice.locator('#results')).toBeVisible();
   await expect(alice.locator('#results-body .big')).toContainText('1');
   await expect(standingNames(alice, '#results-extra')).toHaveText(['Alice', 'Bob']);
+
+  const reviewed = alice.locator('#results-puzzle-list button');
+  await expect(reviewed).toHaveCount(2);
+  await expect(reviewed.first(), 'outcome survives the reload').toHaveClass('solved');
+  await reviewed.first().click();
+  await expect(alice.locator('#results')).toBeHidden();
+  await expect(alice.locator('#review-title')).toHaveText(`Puzzle 1 · ${puzzles[0].rating} · Solved`);
+  await expect(alice.locator('#review-moves li')).toHaveCount(puzzles[0].moves.length - 1);
+  await alice.click('#review-next');
+  await expect(alice.locator('#review-moves li').first()).toHaveClass(/current/);
+  await alice.click('#review-back');
+  await expect(alice.locator('#results')).toBeVisible();
 });
